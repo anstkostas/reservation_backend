@@ -1,7 +1,10 @@
 /**
- * Unit tests for restaurantService — getOwnRestaurant + updateOwnRestaurant.
+ * Unit tests for restaurantService — getAllRestaurants + getOwnRestaurant + updateOwnRestaurant.
  * Type: unit (repositories and prisma.$transaction mocked).
- * Covers: getOwnRestaurant — non-owner ForbiddenError, owner-no-restaurant NotFoundError, happy path;
+ * Covers: getAllRestaurants — fetches limit + 1 rows after the cursor, full page → hasMore + nextCursor
+ *           from the last returned row ({ sort: "name", name, id } per the API contract), short page →
+ *           hasMore false + null cursor, total from count();
+ *         getOwnRestaurant — non-owner ForbiddenError, owner-no-restaurant NotFoundError, happy path;
  *         updateOwnRestaurant — non-owner ForbiddenError, owner-no-restaurant NotFoundError,
  *           name-only payload calls update but NOT upsertTranslation,
  *           EL-only description calls upsertTranslation but NOT update,
@@ -12,6 +15,7 @@ import { restaurantService } from "@/services/restaurantService.js";
 import { restaurantRepository } from "@/repositories/index.js";
 import { prisma } from "@/config/prismaClient.js";
 import { NotFoundError, ForbiddenError } from "@/errors/index.js";
+import { decodeCursor } from "@/utils/index.js";
 import { Role, type Restaurant } from "../../generated/prisma/index.js";
 import type { UserOutput } from "@/dtos/index.js";
 
@@ -23,7 +27,8 @@ vi.mock("../../repositories/index.js", () => ({
     findByOwnerIdWithTranslations: vi.fn(),
     update: vi.fn(),
     upsertTranslation: vi.fn(),
-    findAllLocalized: vi.fn(),
+    findPageLocalized: vi.fn(),
+    count: vi.fn(),
     findByIdLocalized: vi.fn(),
     findUnowned: vi.fn(),
   },
@@ -78,6 +83,57 @@ describe("restaurantService", () => {
     vi.mocked(prisma.$transaction as unknown as InteractiveTxFn).mockImplementation(
       async (fn) => fn(prisma),
     );
+  });
+
+  describe("getAllRestaurants", () => {
+    // three rows in (name, id) order; with limit 2 the third is only the "more rows exist" probe
+    const pageRows = [
+      { ...mockRestaurantWithTranslations, id: "r-a", name: "Alpha" },
+      { ...mockRestaurantWithTranslations, id: "r-b", name: "Bravo" },
+      { ...mockRestaurantWithTranslations, id: "r-c", name: "Charlie" },
+    ];
+
+    it("asks the repository for limit + 1 rows after the cursor, in the requested locale", async () => {
+      vi.mocked(restaurantRepository.findPageLocalized).mockResolvedValue([]);
+      vi.mocked(restaurantRepository.count).mockResolvedValue(0);
+      const cursor = { name: "Alpha", id: "r-a" };
+
+      await restaurantService.getAllRestaurants({ locale: "el", limit: 2, cursor });
+
+      expect(restaurantRepository.findPageLocalized).toHaveBeenCalledWith({
+        locale: "el",
+        take: 3,
+        after: cursor,
+      });
+      expect(restaurantRepository.count).toHaveBeenCalled();
+    });
+
+    it("returns limit items, hasMore true and a cursor for the last returned row when an extra row exists", async () => {
+      vi.mocked(restaurantRepository.findPageLocalized).mockResolvedValue(pageRows);
+      vi.mocked(restaurantRepository.count).mockResolvedValue(7);
+
+      const page = await restaurantService.getAllRestaurants({ locale: "en", limit: 2 });
+
+      expect(page.items.map((r) => r.id)).toEqual(["r-a", "r-b"]);
+      expect(page.meta.hasMore).toBe(true);
+      expect(page.meta.total).toBe(7);
+      // contract: restaurant cursor = { sort: "name", name, id } of the last row on this page (not the probe row)
+      expect(decodeCursor(page.meta.nextCursor as string)).toEqual({
+        sort: "name",
+        name: "Bravo",
+        id: "r-b",
+      });
+    });
+
+    it("returns hasMore false and a null cursor when the page is not full", async () => {
+      vi.mocked(restaurantRepository.findPageLocalized).mockResolvedValue(pageRows.slice(0, 2));
+      vi.mocked(restaurantRepository.count).mockResolvedValue(2);
+
+      const page = await restaurantService.getAllRestaurants({ locale: "en", limit: 2 });
+
+      expect(page.items).toHaveLength(2);
+      expect(page.meta).toEqual({ hasMore: false, nextCursor: null, total: 2 });
+    });
   });
 
   describe("getOwnRestaurant", () => {

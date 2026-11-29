@@ -1,9 +1,15 @@
 import { prisma } from "@/config/prismaClient.js";
 import { Role } from "../generated/prisma/index.js";
-import { restaurantRepository, type RestaurantEditableFields } from "@/repositories/index.js";
 import {
+  restaurantRepository,
+  type RestaurantEditableFields,
+  type RestaurantKeyset,
+} from "@/repositories/index.js";
+import {
+  paginatedOutputDTO,
   restaurantOutputDTO,
   restaurantPrivateOutputDTO,
+  type Paginated,
   type RestaurantOutput,
   type RestaurantPrivateOutput,
   type UserOutput,
@@ -14,14 +20,31 @@ import type { UpdateRestaurantInput } from "@/validation/index.js";
 
 export const restaurantService = {
   /**
-   * Retrieves all restaurants with their description localised to [locale].
+   * Retrieves one page of restaurants in (name, id) order, with descriptions localised to [locale].
    *
-   * @param {SupportedLocale} locale - Locale to localise descriptions to
-   * @returns {Promise<RestaurantOutput[]>} Array of restaurant output DTOs
+   * @param {object} options
+   * @param {SupportedLocale} options.locale - Locale to localise descriptions to
+   * @param {number} options.limit - Page size
+   * @param {RestaurantKeyset} [options.cursor] - Decoded cursor from the previous page; omit for the first page
+   * @returns {Promise<Paginated<RestaurantOutput>>} Restaurant output DTOs plus page meta
    */
-  async getAllRestaurants(locale: SupportedLocale): Promise<RestaurantOutput[]> {
-    const restaurants = await restaurantRepository.findAllLocalized(locale);
-    return restaurants.map(restaurantOutputDTO);
+  async getAllRestaurants(options: {
+    locale: SupportedLocale;
+    limit: number;
+    cursor?: RestaurantKeyset;
+  }): Promise<Paginated<RestaurantOutput>> {
+    const { locale, limit, cursor } = options;
+    // two independent reads, no transaction: total may drift by a row under concurrent writes — acceptable for a label
+    const [rows, total] = await Promise.all([
+      restaurantRepository.findPageLocalized({ locale, take: limit + 1, after: cursor }),
+      restaurantRepository.count(),
+    ]);
+    return paginatedOutputDTO(rows, {
+      limit,
+      total,
+      toItem: restaurantOutputDTO,
+      toCursor: (row) => ({ sort: "name", name: row.name, id: row.id }),
+    });
   },
 
   /**

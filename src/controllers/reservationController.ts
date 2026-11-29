@@ -1,12 +1,14 @@
 import { Request, Response, NextFunction } from "express";
 import { reservationService } from "@/services/index.js";
-import { sendResponse } from "@/utils/index.js";
+import { sendResponse, sendPaginatedResponse } from "@/utils/index.js";
 import { HTTP_STATUS, RESPONSE_MESSAGES } from "@/constants/index.js";
 import { getAuthUser } from "@/middlewares/index.js";
 import type {
   CreateReservationInput,
   UpdateReservationInput,
   ReservationStatusInput,
+  ListCustomerReservationsQuery,
+  ListOwnerReservationsQuery,
 } from "@/validation/index.js";
 
 export const reservationController = {
@@ -85,24 +87,28 @@ export const reservationController = {
   },
 
   /**
-   * Lists all reservations for the authenticated owner's restaurant.
+   * Lists one page of reservations for the authenticated owner's restaurant.
    */
   async listOwnerReservations(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const reservations = await reservationService.listOwnerReservations(getAuthUser(req));
-      sendResponse(res, reservations, HTTP_STATUS.OK, RESPONSE_MESSAGES.RESERVATION.RETRIEVED);
+      // cast is safe: validate MW replaced req.query with the parsed (and cursor-decoded) value
+      const query = req.query as unknown as ListOwnerReservationsQuery;
+      const page = await reservationService.listOwnerReservations(getAuthUser(req), query);
+      sendPaginatedResponse(res, page, RESPONSE_MESSAGES.RESERVATION.RETRIEVED);
     } catch (err) {
       next(err);
     }
   },
 
   /**
-   * Lists all reservations belonging to the authenticated customer.
+   * Lists one page of reservations belonging to the authenticated customer.
    */
   async listCustomerReservations(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const reservations = await reservationService.listCustomerReservations(getAuthUser(req));
-      sendResponse(res, reservations, HTTP_STATUS.OK, RESPONSE_MESSAGES.RESERVATION.RETRIEVED);
+      // cast is safe: validate MW replaced req.query with the parsed (and cursor-decoded) value
+      const query = req.query as unknown as ListCustomerReservationsQuery;
+      const page = await reservationService.listCustomerReservations(getAuthUser(req), query);
+      sendPaginatedResponse(res, page, RESPONSE_MESSAGES.RESERVATION.RETRIEVED);
     } catch (err) {
       next(err);
     }

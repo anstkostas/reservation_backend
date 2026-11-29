@@ -9,6 +9,68 @@ interface ReservationFilter {
   status?: ReservationStatus;
 }
 
+/** Direction of the (scheduledAt, id) sort. */
+export type SortDirection = "asc" | "desc";
+
+/** Filters for paginated reservation lists. Every set field narrows the result (AND). */
+export interface ReservationListFilter {
+  restaurantId?: string;
+  customerId?: string;
+  status?: ReservationStatus;
+  excludeStatus?: ReservationStatus;
+  /** Each term must match firstname, lastname or email of the customer (case-insensitive). */
+  searchTerms?: string[];
+}
+
+/** Keyset position for the (scheduledAt, id) sort. */
+export interface ReservationKeyset {
+  scheduledAt: Date;
+  id: string;
+}
+
+// shared by findPage and countMatching so `total` always reflects exactly the same filters as the page
+function buildListWhere(filter: ReservationListFilter): Prisma.ReservationWhereInput {
+  const conditions: Prisma.ReservationWhereInput[] = [];
+  if (filter.restaurantId) conditions.push({ restaurantId: filter.restaurantId });
+  if (filter.customerId) conditions.push({ customerId: filter.customerId });
+  if (filter.status) conditions.push({ status: filter.status });
+  if (filter.excludeStatus) conditions.push({ status: { not: filter.excludeStatus } });
+  // one condition per term — every word must hit at least one of the three fields
+  for (const term of filter.searchTerms ?? []) {
+    conditions.push({
+      customer: {
+        OR: [
+          { firstname: { contains: term, mode: "insensitive" } },
+          { lastname: { contains: term, mode: "insensitive" } },
+          { email: { contains: term, mode: "insensitive" } },
+        ],
+      },
+    });
+  }
+  return { AND: conditions };
+}
+
+function buildKeysetWhere(
+  after: ReservationKeyset,
+  direction: SortDirection
+): Prisma.ReservationWhereInput {
+  // "after" = strictly later in the active sort order; id breaks ties between equal scheduledAt values
+  if (direction === "asc") {
+    return {
+      OR: [
+        { scheduledAt: { gt: after.scheduledAt } },
+        { scheduledAt: after.scheduledAt, id: { gt: after.id } },
+      ],
+    };
+  }
+  return {
+    OR: [
+      { scheduledAt: { lt: after.scheduledAt } },
+      { scheduledAt: after.scheduledAt, id: { lt: after.id } },
+    ],
+  };
+}
+
 export const reservationRepository = {
   /**
    * Creates a new reservation record.
@@ -38,30 +100,49 @@ export const reservationRepository = {
   },
 
   /**
-   * Finds all reservations matching the given filter, with restaurant and customer joined.
+   * Finds one keyset page of reservations matching [filter], in (scheduledAt, id) order,
+   * with restaurant and customer joined.
    *
-   * @param {ReservationFilter} [filter={}] - Optional filter: restaurantId, customerId, status
-   * @returns {Promise<ReservationWithRelations[]>} Reservations ordered by scheduledAt descending
+   * @param {object} options
+   * @param {ReservationListFilter} options.filter - Scope, status and search filters
+   * @param {SortDirection} options.direction - Sort direction for both scheduledAt and the id tiebreak
+   * @param {number} options.take - Max rows to return (callers pass page size + 1 to detect a next page)
+   * @param {ReservationKeyset} [options.after] - Position of the last row already seen; omit for the first page
+   * @returns {Promise<ReservationWithRelations[]>} Reservations in the requested order
    */
-  async findAll(filter: ReservationFilter = {}): Promise<ReservationWithRelations[]> {
-    const where: Prisma.ReservationWhereInput = {};
-    if (filter.restaurantId) where.restaurantId = filter.restaurantId;
-    if (filter.customerId) where.customerId = filter.customerId;
-    if (filter.status) where.status = { equals: filter.status };
-
+  async findPage(options: {
+    filter: ReservationListFilter;
+    direction: SortDirection;
+    take: number;
+    after?: ReservationKeyset;
+  }): Promise<ReservationWithRelations[]> {
+    const { filter, direction, take, after } = options;
     const results = await prisma.reservation.findMany({
-      where,
+      where: {
+        AND: [buildListWhere(filter), ...(after ? [buildKeysetWhere(after, direction)] : [])],
+      },
       include: {
         restaurant: { select: { name: true, address: true, phone: true } },
         customer: {
           select: { id: true, firstname: true, lastname: true, email: true },
         },
       },
-      orderBy: { scheduledAt: "desc" },
+      orderBy: [{ scheduledAt: direction }, { id: direction }],
+      take,
     });
 
     // cast is safe — the include clause above guarantees restaurant and customer are present
     return results as ReservationWithRelations[];
+  },
+
+  /**
+   * Counts reservations matching [filter] — the same filter as findPage, ignoring any cursor.
+   *
+   * @param {ReservationListFilter} filter - Scope, status and search filters
+   * @returns {Promise<number>} Count of matching reservations
+   */
+  async countMatching(filter: ReservationListFilter): Promise<number> {
+    return prisma.reservation.count({ where: buildListWhere(filter) });
   },
 
   /**

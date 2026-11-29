@@ -11,8 +11,11 @@
  *         cancelReservation — not-found, ownership guard, active-only (regression-guard), soft-cancel sets canceled;
  *         resolveReservation — owner guard, owner-no-restaurant, not-found, wrong-restaurant,
  *           active-only (regression-guard), no-show maps to no_show, completed mapping;
- *         listOwnerReservations — owner guard, owner-no-restaurant, happy path;
- *         listCustomerReservations — customer guard, happy path.
+ *         listOwnerReservations — owner guard, owner-no-restaurant (both short-circuit before findPage),
+ *           view → status filter + direction mapping, limit + 1 / cursor forwarding, search split into
+ *           terms, countMatching uses the page's filter, nextCursor payload { view, scheduledAt, id };
+ *         listCustomerReservations — customer guard, view mapping, limit + 1 / cursor forwarding,
+ *           short page → hasMore false + null cursor.
  * Not yet covered: the numeric booking-window values (30-min minimum, ~2-month maximum) live in
  *           validateReservationDateTime (util) and the 4-hour window in findActiveByCustomerInWindow
  *           (repository) — both mocked here, assert those in their own files; the defensive
@@ -22,10 +25,10 @@
 import { vi, describe, it, expect, beforeEach } from "vitest";
 import { reservationService } from "@/services/reservationService.js";
 import { restaurantRepository, reservationRepository } from "@/repositories/index.js";
-import { validateReservationDateTime } from "@/utils/index.js";
+import { validateReservationDateTime, decodeCursor } from "@/utils/index.js";
 import { prisma } from "@/config/prismaClient.js";
 import { NotFoundError, ValidationError, ForbiddenError } from "@/errors/index.js";
-import { RESERVATION_STATUS } from "@/constants/index.js";
+import { RESERVATION_STATUS, RESERVATION_VIEWS } from "@/constants/index.js";
 import { Role, type Reservation, type Restaurant } from "../../generated/prisma/index.js";
 import type { UserOutput } from "@/dtos/index.js";
 
@@ -41,11 +44,14 @@ vi.mock("../../repositories/index.js", () => ({
     countActiveBySlot: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
-    findAll: vi.fn(),
+    findPage: vi.fn(),
+    countMatching: vi.fn(),
   },
 }));
 
-vi.mock("../../utils/index.js", () => ({
+// keep the real utils (paginatedOutputDTO needs encodeCursor from this barrel); stub only the validator
+vi.mock("../../utils/index.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/index.js")>()),
   validateReservationDateTime: vi.fn(),
 }));
 
@@ -569,14 +575,35 @@ describe("reservationService", () => {
     });
   });
 
+  // Oracle for every list case below: the plan's API contract (view semantics, sort directions,
+  // limit + 1 fetch, cursor payload, search rule) — DOMAIN.md does not cover list tabs yet.
+  // search: undefined — the owner query type always carries the key (Zod optional → transform output)
+  const defaultListQuery = { view: RESERVATION_VIEWS.ALL, limit: 20, search: undefined };
+
+  // [view, expected status filter, expected direction] — contract: upcoming = status active, soonest
+  // first; history = status != active, newest first; all = no status filter, newest first.
+  const viewMappingCases = [
+    [RESERVATION_VIEWS.UPCOMING, { status: RESERVATION_STATUS.ACTIVE }, "asc"],
+    [RESERVATION_VIEWS.HISTORY, { excludeStatus: RESERVATION_STATUS.ACTIVE }, "desc"],
+    [RESERVATION_VIEWS.ALL, {}, "desc"],
+  ] as const;
+
+  // three rows; with limit 2 the third is only the "more rows exist" probe
+  const listRows: Reservation[] = [
+    { ...mockActiveReservation, id: "res-1", scheduledAt: slotA },
+    { ...mockActiveReservation, id: "res-2", scheduledAt: slotB },
+    { ...mockActiveReservation, id: "res-3", scheduledAt: slotB },
+  ];
+
   describe("listOwnerReservations", () => {
     it("throws ForbiddenError when the user is not an owner", async () => {
       // Oracle: DOMAIN.md roles — owner-only view.
       const thrown = await reservationService
-        .listOwnerReservations(mockCustomer)
+        .listOwnerReservations(mockCustomer, defaultListQuery)
         .catch((e: unknown) => e);
 
       expect(thrown).toBeInstanceOf(ForbiddenError);
+      expect(reservationRepository.findPage).not.toHaveBeenCalled();
     });
 
     it("throws ValidationError when the owner has no assigned restaurant", async () => {
@@ -584,22 +611,90 @@ describe("reservationService", () => {
       vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(null);
 
       const thrown = await reservationService
-        .listOwnerReservations(mockOwner)
+        .listOwnerReservations(mockOwner, defaultListQuery)
         .catch((e: unknown) => e);
 
       expect(thrown).toBeInstanceOf(ValidationError);
+      expect(reservationRepository.findPage).not.toHaveBeenCalled();
     });
 
-    it("returns the owner's restaurant reservations as DTOs", async () => {
-      // Oracle: owner view lists reservations scoped to the owner's restaurant.
+    it.each(viewMappingCases)(
+      "view=%s → scoped to the owner's restaurant with status filter %o, sorted %s",
+      async (view, statusFilter, direction) => {
+        vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
+        vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+        vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
+
+        await reservationService.listOwnerReservations(mockOwner, {
+          view,
+          limit: 20,
+          search: undefined,
+        });
+
+        const expectedFilter = { restaurantId, ...statusFilter };
+        expect(reservationRepository.findPage).toHaveBeenCalledWith(
+          expect.objectContaining({ filter: expectedFilter, direction })
+        );
+        // total must reflect the same filters as the page
+        expect(reservationRepository.countMatching).toHaveBeenCalledWith(expectedFilter);
+      }
+    );
+
+    it("fetches limit + 1 rows after the decoded cursor", async () => {
       vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
-      vi.mocked(reservationRepository.findAll).mockResolvedValue([mockActiveReservation]);
+      vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+      vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
+      const cursor = { view: RESERVATION_VIEWS.UPCOMING, scheduledAt: slotA, id: "res-1" };
 
-      const result = await reservationService.listOwnerReservations(mockOwner);
+      await reservationService.listOwnerReservations(mockOwner, {
+        view: RESERVATION_VIEWS.UPCOMING,
+        limit: 2,
+        cursor,
+        search: undefined,
+      });
 
-      expect(reservationRepository.findAll).toHaveBeenCalledWith({ restaurantId });
-      expect(result).toHaveLength(1);
-      expect(result[0].id).toBe(reservationId);
+      expect(reservationRepository.findPage).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 3, after: cursor })
+      );
+    });
+
+    it("splits the search on whitespace — every word becomes its own term", async () => {
+      vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
+      vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+      vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
+
+      await reservationService.listOwnerReservations(mockOwner, {
+        ...defaultListQuery,
+        search: "john   smi",
+      });
+
+      const expectedFilter = { restaurantId, searchTerms: ["john", "smi"] };
+      expect(reservationRepository.findPage).toHaveBeenCalledWith(
+        expect.objectContaining({ filter: expectedFilter })
+      );
+      expect(reservationRepository.countMatching).toHaveBeenCalledWith(expectedFilter);
+    });
+
+    it("returns limit DTOs, total, and a cursor for the last returned row tagged with the view", async () => {
+      vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
+      vi.mocked(reservationRepository.findPage).mockResolvedValue(listRows);
+      vi.mocked(reservationRepository.countMatching).mockResolvedValue(9);
+
+      const page = await reservationService.listOwnerReservations(mockOwner, {
+        view: RESERVATION_VIEWS.HISTORY,
+        limit: 2,
+        search: undefined,
+      });
+
+      expect(page.items.map((r) => r.id)).toEqual(["res-1", "res-2"]);
+      expect(page.meta.hasMore).toBe(true);
+      expect(page.meta.total).toBe(9);
+      // contract: reservation cursor = { view, scheduledAt (ISO), id } of the last row on this page
+      expect(decodeCursor(page.meta.nextCursor as string)).toEqual({
+        view: RESERVATION_VIEWS.HISTORY,
+        scheduledAt: slotB.toISOString(),
+        id: "res-2",
+      });
     });
   });
 
@@ -607,21 +702,54 @@ describe("reservationService", () => {
     it("throws ForbiddenError when the user is not a customer", async () => {
       // Oracle: DOMAIN.md roles — customer-only view.
       const thrown = await reservationService
-        .listCustomerReservations(mockOwner)
+        .listCustomerReservations(mockOwner, defaultListQuery)
         .catch((e: unknown) => e);
 
       expect(thrown).toBeInstanceOf(ForbiddenError);
+      expect(reservationRepository.findPage).not.toHaveBeenCalled();
     });
 
-    it("returns the customer's own reservations as DTOs", async () => {
-      // Oracle: customer view lists reservations scoped to the authenticated customer.
-      vi.mocked(reservationRepository.findAll).mockResolvedValue([mockActiveReservation]);
+    it.each(viewMappingCases)(
+      "view=%s → scoped to the customer with status filter %o, sorted %s",
+      async (view, statusFilter, direction) => {
+        vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+        vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
 
-      const result = await reservationService.listCustomerReservations(mockCustomer);
+        await reservationService.listCustomerReservations(mockCustomer, { view, limit: 20 });
 
-      expect(reservationRepository.findAll).toHaveBeenCalledWith({ customerId });
-      expect(result).toHaveLength(1);
-      expect(result[0].customerId).toBe(customerId);
+        const expectedFilter = { customerId, ...statusFilter };
+        expect(reservationRepository.findPage).toHaveBeenCalledWith(
+          expect.objectContaining({ filter: expectedFilter, direction })
+        );
+        expect(reservationRepository.countMatching).toHaveBeenCalledWith(expectedFilter);
+      }
+    );
+
+    it("fetches limit + 1 rows after the decoded cursor", async () => {
+      vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+      vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
+      const cursor = { view: RESERVATION_VIEWS.ALL, scheduledAt: slotB, id: "res-2" };
+
+      await reservationService.listCustomerReservations(mockCustomer, {
+        view: RESERVATION_VIEWS.ALL,
+        limit: 5,
+        cursor,
+      });
+
+      expect(reservationRepository.findPage).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 6, after: cursor })
+      );
+    });
+
+    it("returns the customer's own reservations with hasMore false and a null cursor on a short page", async () => {
+      vi.mocked(reservationRepository.findPage).mockResolvedValue([mockActiveReservation]);
+      vi.mocked(reservationRepository.countMatching).mockResolvedValue(1);
+
+      const page = await reservationService.listCustomerReservations(mockCustomer, defaultListQuery);
+
+      expect(page.items).toHaveLength(1);
+      expect(page.items[0].customerId).toBe(customerId);
+      expect(page.meta).toEqual({ hasMore: false, nextCursor: null, total: 1 });
     });
   });
 });

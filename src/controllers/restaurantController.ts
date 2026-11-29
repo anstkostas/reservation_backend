@@ -1,19 +1,21 @@
 import { Request, Response, NextFunction } from "express";
 import { restaurantService } from "@/services/index.js";
-import { sendResponse, resolveLocale } from "@/utils/index.js";
+import { sendResponse, sendPaginatedResponse, resolveLocale } from "@/utils/index.js";
 import { HTTP_STATUS, RESPONSE_MESSAGES } from "@/constants/index.js";
 import { getAuthUser } from "@/middlewares/index.js";
-import type { UpdateRestaurantInput } from "@/validation/index.js";
+import type { ListRestaurantsQuery, UpdateRestaurantInput } from "@/validation/index.js";
 
 export const restaurantController = {
   /**
-   * Returns all restaurants, descriptions localised via the Accept-Language header.
+   * Returns one page of restaurants, descriptions localised via the Accept-Language header.
    */
   async getAllRestaurants(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      // cast is safe: validate MW replaced req.query with the parsed (and cursor-decoded) value
+      const { limit, cursor } = req.query as unknown as ListRestaurantsQuery;
       const locale = resolveLocale(req.headers["accept-language"]);
-      const restaurants = await restaurantService.getAllRestaurants(locale);
-      sendResponse(res, restaurants, HTTP_STATUS.OK, RESPONSE_MESSAGES.RESTAURANT.LIST_RETRIEVED);
+      const page = await restaurantService.getAllRestaurants({ locale, limit, cursor });
+      sendPaginatedResponse(res, page, RESPONSE_MESSAGES.RESTAURANT.LIST_RETRIEVED);
     } catch (err) {
       next(err);
     }

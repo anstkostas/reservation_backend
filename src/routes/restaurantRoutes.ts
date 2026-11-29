@@ -7,7 +7,11 @@
 import express from "express";
 import { restaurantController } from "@/controllers/index.js";
 import { validate, requireAuth, requireRole } from "@/middlewares/index.js";
-import { idParamSchema, updateRestaurantSchema } from "@/validation/index.js";
+import {
+  idParamSchema,
+  listRestaurantsQuerySchema,
+  updateRestaurantSchema,
+} from "@/validation/index.js";
 import { Role } from "../generated/prisma/index.js";
 
 const router = express.Router();
@@ -16,13 +20,28 @@ const router = express.Router();
  * @swagger
  * /restaurants:
  *   get:
- *     summary: List all restaurants
- *     description: Public endpoint to retrieve all registered restaurants
+ *     summary: List restaurants (cursor-paginated)
+ *     description: Public endpoint returning one page of restaurants, sorted by name (id breaks ties). Follow `meta.nextCursor` for the next page.
  *     tags: [Restaurants]
  *     security: []
+ *     parameters:
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           maximum: 100
+ *           default: 20
+ *         description: Page size
+ *       - in: query
+ *         name: cursor
+ *         schema:
+ *           type: string
+ *           maxLength: 512
+ *         description: Opaque cursor from a previous response's `meta.nextCursor`. Omit for the first page.
  *     responses:
  *       200:
- *         description: List of restaurants
+ *         description: One page of restaurants
  *         content:
  *           application/json:
  *             schema:
@@ -35,8 +54,19 @@ const router = express.Router();
  *                   type: array
  *                   items:
  *                     $ref: '#/components/schemas/Restaurant'
+ *                 message:
+ *                   type: string
+ *                   example: Restaurants retrieved successfully
+ *                 meta:
+ *                   $ref: '#/components/schemas/PageMeta'
+ *       400:
+ *         description: Validation error (invalid `limit` or `cursor`)
  */
-router.get("/", restaurantController.getAllRestaurants);
+router.get(
+  "/",
+  validate(listRestaurantsQuerySchema, "query"),
+  restaurantController.getAllRestaurants
+);
 
 /**
  * @swagger

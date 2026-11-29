@@ -2,8 +2,11 @@
  * Integration tests for reservationRepository (direct calls against the test DB).
  * Type: integration (real I/O — repository functions + test DB, no HTTP layer).
  * Covers: create (persists with status active by default, tx rollback); findById (found, null,
- *   tx read); findAll (restaurantId / customerId / status filters, no filter, scheduledAt desc
- *   order, joined restaurant + customer projection without password/role); update (persists,
+ *   tx read); findPage (restaurantId / customerId / status / excludeStatus filters, no filter,
+ *   scheduledAt desc + asc order, take, tie test — identical scheduledAt paged with take 2 returns
+ *   every row exactly once in both directions, searchTerms — every word must hit firstname / lastname /
+ *   email case-insensitively, joined restaurant + customer projection without password/role);
+ *   countMatching (scope, status / excludeStatus, searchTerms combined); update (persists,
  *   null on unknown id, rethrows out-of-range people, tx rollback); delete (removes, null on
  *   unknown id, rethrows malformed id, tx rollback); count (restaurantId, customerId, status);
  *   countActiveBySlot (active rows at the exact slot regardless of people, ignores non-active
@@ -11,11 +14,15 @@
  *   tx); findActiveByCustomerInWindow (conflict just inside ±4h, none just outside, exact ±4h
  *   boundary, any restaurant, ignores non-active and other customers, excludeId, tx read).
  * Not yet covered: none.
- * Possible expansions: combined findAll filters; countActiveBySlot without tx takes no lock.
+ * Possible expansions: countActiveBySlot without tx takes no lock.
  */
 import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vitest";
-import { reservationRepository } from "@/repositories/reservationRepository.js";
+import {
+  reservationRepository,
+  type ReservationListFilter,
+  type SortDirection,
+} from "@/repositories/reservationRepository.js";
 import { testPrisma } from "@/tests/helpers/testPrismaClient.js";
 import { testSeeds } from "@/tests/helpers/seeds.js";
 import { inRolledBackTx } from "@/tests/helpers/testDb.js";
@@ -157,8 +164,44 @@ describe("reservationRepository integration tests", () => {
     });
   });
 
-  // Table-wide unless filtered — assert on our own ids.
-  describe("findAll", () => {
+  // Oracle for findPage / countMatching: plan API contract — sort (scheduledAt, id) with operators flipped
+  // for DESC; search = every word must match firstname, lastname or email (case-insensitive).
+  describe("findPage", () => {
+    const PAGE = 50;
+
+    /** Every id of one findPage call scoped to [filter] — the scope keeps table-wide rows out. */
+    async function pageIds(
+      filter: ReservationListFilter,
+      direction: SortDirection = "desc"
+    ): Promise<string[]> {
+      return (await reservationRepository.findPage({ filter, direction, take: PAGE })).map((r) => r.id);
+    }
+
+    /** Walks every page of [filter] with a tiny page size, feeding each page's last row back as `after`. */
+    async function walkAllPages(
+      filter: ReservationListFilter,
+      direction: SortDirection,
+      take: number
+    ): Promise<string[]> {
+      const seen: string[] = [];
+      let after: { scheduledAt: Date; id: string } | undefined;
+      // bounded loop — a broken keyset that never advances must fail the test, not hang it
+      for (let pageNo = 0; pageNo < 20; pageNo += 1) {
+        const page = await reservationRepository.findPage({ filter, direction, take, after });
+        seen.push(...page.map((r) => r.id));
+        if (page.length < take) return seen;
+        const last = page[page.length - 1];
+        after = { scheduledAt: last.scheduledAt, id: last.id };
+      }
+      throw new Error("keyset walk did not terminate");
+    }
+
+    async function seedNamedCustomer(firstname: string, lastname: string): Promise<User> {
+      const user = await testSeeds.createUser({ email: nextEmail(), firstname, lastname });
+      createdUserIds.push(user.id);
+      return user;
+    }
+
     it("filters by restaurantId", async () => {
       const otherRestaurant = await seedRestaurant();
       const here = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
@@ -168,7 +211,7 @@ describe("reservationRepository integration tests", () => {
         scheduledAt: at(SLOT, 6 * HOUR_MS),
       });
 
-      const ids = (await reservationRepository.findAll({ restaurantId: restaurant.id })).map((r) => r.id);
+      const ids = await pageIds({ restaurantId: restaurant.id });
 
       expect(ids).toEqual([here.id]);
       expect(ids).not.toContain(elsewhere.id);
@@ -179,13 +222,11 @@ describe("reservationRepository integration tests", () => {
       const mine = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
       await seedReservation({ restaurantId: restaurant.id, customerId: otherCustomer.id });
 
-      const ids = (await reservationRepository.findAll({ customerId: customer.id })).map((r) => r.id);
-
-      expect(ids).toEqual([mine.id]);
+      expect(await pageIds({ customerId: customer.id })).toEqual([mine.id]);
     });
 
     it("filters by status", async () => {
-      const active = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
       const canceled = await seedReservation({
         restaurantId: restaurant.id,
         customerId: customer.id,
@@ -193,27 +234,61 @@ describe("reservationRepository integration tests", () => {
         status: "canceled",
       });
 
-      const result = await reservationRepository.findAll({ status: RESERVATION_STATUS.CANCELED });
+      const ids = await pageIds({ restaurantId: restaurant.id, status: RESERVATION_STATUS.CANCELED });
 
-      const ids = result.map((r) => r.id);
-      expect(ids).toContain(canceled.id);
-      expect(ids).not.toContain(active.id);
-      expect(result.every((r) => r.status === RESERVATION_STATUS.CANCELED)).toBe(true);
+      expect(ids).toEqual([canceled.id]);
+    });
+
+    // Contract: history = status != active — canceled, completed and no-show all qualify.
+    it("excludeStatus drops only that status", async () => {
+      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const canceled = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: at(SLOT, 1 * HOUR_MS),
+        status: "canceled",
+      });
+      const completed = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: at(SLOT, 2 * HOUR_MS),
+        status: "completed",
+      });
+      const noShow = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: at(SLOT, 3 * HOUR_MS),
+        status: "no_show",
+      });
+
+      const ids = await pageIds({ restaurantId: restaurant.id, excludeStatus: RESERVATION_STATUS.ACTIVE });
+
+      expect(ids.sort()).toEqual([canceled.id, completed.id, noShow.id].sort());
     });
 
     it("without a filter returns reservations of every restaurant and customer", async () => {
       const otherRestaurant = await seedRestaurant();
       const otherCustomer = await seedCustomer();
-      const first = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
-      const second = await seedReservation({ restaurantId: otherRestaurant.id, customerId: otherCustomer.id });
+      // a distinctive instant pair so a keyset just after it scopes the table-wide read to our rows
+      const far = new Date(Date.UTC(2031, 5, 1, 12, 0, 0));
+      const first = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: far });
+      const second = await seedReservation({
+        restaurantId: otherRestaurant.id,
+        customerId: otherCustomer.id,
+        scheduledAt: at(far, -1 * HOUR_MS),
+      });
 
-      const ids = (await reservationRepository.findAll()).map((r) => r.id);
+      const page = await reservationRepository.findPage({
+        filter: {},
+        direction: "desc",
+        take: 2,
+        after: { scheduledAt: at(far, 1), id: "ffffffff-ffff-ffff-ffff-ffffffffffff" },
+      });
 
-      expect(ids).toEqual(expect.arrayContaining([first.id, second.id]));
+      expect(page.map((r) => r.id)).toEqual([first.id, second.id]);
     });
 
-    // JSDoc: ordered by scheduledAt descending.
-    it("orders results by scheduledAt, latest first", async () => {
+    it("orders by scheduledAt — latest first for desc, soonest first for asc", async () => {
       const middle = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: SLOT });
       const earliest = await seedReservation({
         restaurantId: restaurant.id,
@@ -226,16 +301,113 @@ describe("reservationRepository integration tests", () => {
         scheduledAt: at(SLOT, 24 * HOUR_MS),
       });
 
-      const ids = (await reservationRepository.findAll({ customerId: customer.id })).map((r) => r.id);
+      expect(await pageIds({ customerId: customer.id }, "desc")).toEqual([latest.id, middle.id, earliest.id]);
+      expect(await pageIds({ customerId: customer.id }, "asc")).toEqual([earliest.id, middle.id, latest.id]);
+    });
 
-      expect(ids).toEqual([latest.id, middle.id, earliest.id]);
+    it("respects take", async () => {
+      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: at(SLOT, HOUR_MS) });
+
+      const page = await reservationRepository.findPage({
+        filter: { restaurantId: restaurant.id },
+        direction: "desc",
+        take: 1,
+      });
+
+      expect(page).toHaveLength(1);
+    });
+
+    // Key gotcha: scheduledAt repeats — without the id tiebreak the cursor skips or repeats rows.
+    it.each(["asc", "desc"] as const)(
+      "tie test (%s): rows sharing a scheduledAt are paged with take 2 — every row exactly once, in (scheduledAt, id) order",
+      async (direction) => {
+        const before = await seedReservation({
+          restaurantId: restaurant.id,
+          customerId: customer.id,
+          scheduledAt: at(SLOT, -HOUR_MS),
+        });
+        const ties: Reservation[] = [];
+        for (let i = 0; i < 4; i += 1) {
+          ties.push(await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: SLOT }));
+        }
+        const after = await seedReservation({
+          restaurantId: restaurant.id,
+          customerId: customer.id,
+          scheduledAt: at(SLOT, HOUR_MS),
+        });
+        // Postgres compares uuids bytewise — same order as lowercase hex strings
+        const tieIdsAsc = ties.map((r) => r.id).sort();
+        const ascending = [before.id, ...tieIdsAsc, after.id];
+        const expected = direction === "asc" ? ascending : [...ascending].reverse();
+
+        const walked = await walkAllPages({ restaurantId: restaurant.id }, direction, 2);
+
+        expect(walked).toEqual(expected);
+        expect(new Set(walked).size).toBe(walked.length);
+      }
+    );
+
+    describe("searchTerms", () => {
+      let johnSmith: User;
+      let johnDoe: User;
+      let marySmithers: User;
+      let johnSmithRes: Reservation;
+      let johnDoeRes: Reservation;
+      let marySmithersRes: Reservation;
+
+      beforeEach(async () => {
+        johnSmith = await seedNamedCustomer("John", "Smith");
+        johnDoe = await seedNamedCustomer("John", "Doe");
+        marySmithers = await seedNamedCustomer("Mary", "Smithers");
+        johnSmithRes = await seedReservation({ restaurantId: restaurant.id, customerId: johnSmith.id });
+        johnDoeRes = await seedReservation({ restaurantId: restaurant.id, customerId: johnDoe.id });
+        marySmithersRes = await seedReservation({ restaurantId: restaurant.id, customerId: marySmithers.id });
+      });
+
+      it("a two-word search matches only customers where each word hits some field", async () => {
+        const ids = await pageIds({ restaurantId: restaurant.id, searchTerms: ["john", "smi"] });
+
+        expect(ids).toEqual([johnSmithRes.id]);
+      });
+
+      it("matches case-insensitively", async () => {
+        const ids = await pageIds({ restaurantId: restaurant.id, searchTerms: ["JOHN"] });
+
+        expect(ids.sort()).toEqual([johnSmithRes.id, johnDoeRes.id].sort());
+      });
+
+      it("words may hit different fields — first name + last name", async () => {
+        const ids = await pageIds({ restaurantId: restaurant.id, searchTerms: ["mary", "smithers"] });
+
+        expect(ids).toEqual([marySmithersRes.id]);
+      });
+
+      it("matches on email", async () => {
+        // the local part of the email is unique per seeded user
+        const localPart = marySmithers.email.split("@")[0];
+
+        const ids = await pageIds({ restaurantId: restaurant.id, searchTerms: [localPart] });
+
+        expect(ids).toEqual([marySmithersRes.id]);
+      });
+
+      it("a substring of a last name matches every customer containing it", async () => {
+        const ids = await pageIds({ restaurantId: restaurant.id, searchTerms: ["smith"] });
+
+        expect(ids.sort()).toEqual([johnSmithRes.id, marySmithersRes.id].sort());
+      });
     });
 
     // DOMAIN.md: the customer projection is id, firstname, lastname, email — no role, no password.
     it("joins the restaurant and customer projections without sensitive fields", async () => {
       await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
 
-      const [found] = await reservationRepository.findAll({ customerId: customer.id });
+      const [found] = await reservationRepository.findPage({
+        filter: { customerId: customer.id },
+        direction: "desc",
+        take: PAGE,
+      });
 
       expect(found.restaurant).toEqual({
         name: restaurant.name,
@@ -348,6 +520,61 @@ describe("reservationRepository integration tests", () => {
       expect(
         await reservationRepository.count({ restaurantId: restaurant.id, status: RESERVATION_STATUS.CANCELED })
       ).toBe(1);
+    });
+  });
+
+  // Contract: meta.total = count of all rows matching the filters (scope + view + search).
+  describe("countMatching", () => {
+    let johnSmith: User;
+
+    beforeEach(async () => {
+      johnSmith = await testSeeds.createUser({ email: nextEmail(), firstname: "John", lastname: "Smith" });
+      createdUserIds.push(johnSmith.id);
+      const otherRestaurant = await seedRestaurant();
+      // our restaurant: 2 active (one is John Smith's) + 1 canceled; the other restaurant: 1 active
+      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      await seedReservation({ restaurantId: restaurant.id, customerId: johnSmith.id, scheduledAt: at(SLOT, HOUR_MS) });
+      await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: at(SLOT, 2 * HOUR_MS),
+        status: "canceled",
+      });
+      await seedReservation({ restaurantId: otherRestaurant.id, customerId: customer.id });
+    });
+
+    it("respects the scope filter", async () => {
+      expect(await reservationRepository.countMatching({ restaurantId: restaurant.id })).toBe(3);
+      expect(await reservationRepository.countMatching({ customerId: customer.id })).toBe(3);
+    });
+
+    it("respects status and excludeStatus", async () => {
+      expect(
+        await reservationRepository.countMatching({ restaurantId: restaurant.id, status: RESERVATION_STATUS.ACTIVE })
+      ).toBe(2);
+      expect(
+        await reservationRepository.countMatching({
+          restaurantId: restaurant.id,
+          excludeStatus: RESERVATION_STATUS.ACTIVE,
+        })
+      ).toBe(1);
+    });
+
+    it("respects searchTerms combined with the other filters", async () => {
+      expect(
+        await reservationRepository.countMatching({
+          restaurantId: restaurant.id,
+          status: RESERVATION_STATUS.ACTIVE,
+          searchTerms: ["john", "smi"],
+        })
+      ).toBe(1);
+      expect(
+        await reservationRepository.countMatching({
+          restaurantId: restaurant.id,
+          excludeStatus: RESERVATION_STATUS.ACTIVE,
+          searchTerms: ["john", "smi"],
+        })
+      ).toBe(0);
     });
   });
 

@@ -8,6 +8,8 @@ import {
   reservationStatusSchema,
   idParamSchema,
   restaurantIdParamSchema,
+  listCustomerReservationsQuerySchema,
+  listOwnerReservationsQuerySchema,
 } from "@/validation/index.js";
 
 const router = express.Router();
@@ -92,12 +94,35 @@ router.post(
  * @swagger
  * /reservations/my-reservations:
  *   get:
- *     summary: List all reservations for the authenticated customer
- *     description: Retrieves all reservations (active, canceled, completed, no-show) for the authenticated customer.
+ *     summary: List reservations for the authenticated customer (cursor-paginated)
+ *     description: |
+ *       Returns one page of the authenticated customer's reservations. `view` selects the tab:
+ *       `upcoming` = status active (soonest first), `history` = every other status (newest first),
+ *       `all` = no status filter (newest first). Follow `meta.nextCursor` for the next page.
  *     tags:
  *       - Reservations
  *     security:
  *       - cookieAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: view
+ *         schema:
+ *           type: string
+ *           enum: [upcoming, history, all]
+ *           default: all
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           maximum: 100
+ *           default: 20
+ *       - in: query
+ *         name: cursor
+ *         schema:
+ *           type: string
+ *           maxLength: 512
+ *         description: Opaque cursor from a previous response's `meta.nextCursor`. Must come from the same `view`.
  *     responses:
  *       200:
  *         description: Reservations retrieved successfully
@@ -113,6 +138,17 @@ router.post(
  *                   type: array
  *                   items:
  *                     $ref: '#/components/schemas/Reservation'
+ *                 message:
+ *                   type: string
+ *                   example: Reservations retrieved successfully
+ *                 meta:
+ *                   $ref: '#/components/schemas/PageMeta'
+ *       400:
+ *         description: Validation error (invalid `view`, `limit` or `cursor`, or a cursor from a different `view`)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
  *       401:
  *         description: Unauthorized (missing/invalid JWT)
  *         content:
@@ -130,6 +166,8 @@ router.get(
   "/my-reservations",
   requireAuth,
   requireRole(Role.customer),
+  // after requireRole: a wrong-role caller must get 403, not a 400 about its query
+  validate(listCustomerReservationsQuerySchema, "query"),
   reservationController.listCustomerReservations
 );
 
@@ -350,12 +388,42 @@ router.post(
  * @swagger
  * /reservations/owner-reservations:
  *   get:
- *     summary: List all reservations for the owner's restaurant
- *     description: Retrieves all reservations for the restaurant owned by the authenticated user. Only owners can access this endpoint.
+ *     summary: List reservations for the owner's restaurant (cursor-paginated)
+ *     description: |
+ *       Returns one page of reservations for the restaurant owned by the authenticated user. Only owners can access this endpoint.
+ *       `view` selects the tab (`upcoming` = status active, soonest first; `history` = every other status, newest first;
+ *       `all` = no status filter, newest first). `search` filters by customer: every whitespace-separated word must match
+ *       the customer's first name, last name or email (case-insensitive). `meta.total` reflects `view` + `search`.
  *     tags:
  *       - Reservations
  *     security:
  *       - cookieAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: view
+ *         schema:
+ *           type: string
+ *           enum: [upcoming, history, all]
+ *           default: all
+ *       - in: query
+ *         name: search
+ *         schema:
+ *           type: string
+ *           maxLength: 100
+ *         description: Customer search; trimmed, empty is ignored
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           maximum: 100
+ *           default: 20
+ *       - in: query
+ *         name: cursor
+ *         schema:
+ *           type: string
+ *           maxLength: 512
+ *         description: Opaque cursor from a previous response's `meta.nextCursor`. Must come from the same `view`.
  *     responses:
  *       200:
  *         description: Reservations retrieved successfully
@@ -371,6 +439,11 @@ router.post(
  *                   type: array
  *                   items:
  *                     $ref: '#/components/schemas/Reservation'
+ *                 message:
+ *                   type: string
+ *                   example: Reservations retrieved successfully
+ *                 meta:
+ *                   $ref: '#/components/schemas/PageMeta'
  *       401:
  *         description: Unauthorized (missing/invalid JWT)
  *         content:
@@ -384,7 +457,7 @@ router.post(
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  *       400:
- *         description: Owner has no assigned restaurant
+ *         description: Owner has no assigned restaurant, or validation error (invalid `view`, `search`, `limit` or `cursor`, or a cursor from a different `view`)
  *         content:
  *           application/json:
  *             schema:
@@ -394,6 +467,8 @@ router.get(
   "/owner-reservations",
   requireAuth,
   requireRole(Role.owner),
+  // after requireRole: a wrong-role caller must get 403, not a 400 about its query
+  validate(listOwnerReservationsQuerySchema, "query"),
   reservationController.listOwnerReservations
 );
 

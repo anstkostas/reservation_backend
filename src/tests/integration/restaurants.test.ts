@@ -1,9 +1,12 @@
 /**
- * Integration tests for owner-facing restaurant routes.
+ * Integration tests for restaurant routes.
+ * GET /api/restaurants     — public cursor-paginated list
  * GET /api/restaurants/me  — load owner's own restaurant (private shape)
  * PUT /api/restaurants/me  — partial update of the 5 editable fields
  * Type: integration (supertest + real test DB).
- * Covers: GET 200 private shape, GET 401/403/404;
+ * Covers: GET list — meta shape + total, limit=2 nextCursor walk returns every row exactly once in
+ *   name order (duplicate names included), garbage cursor → 400 on cursor, limit=101 → 400 on limit;
+ *   GET /me 200 private shape, GET /me 401/403/404;
  *   PUT 200 name-only, PUT 200 both description locales, PUT 200 EL-only,
  *   PUT 400 empty body / invalid capacity / short name, PUT 401/403/404.
  */
@@ -13,7 +16,7 @@ import app from "@/app.js";
 import { testPrisma } from "@/tests/helpers/testPrismaClient.js";
 import { testSeeds } from "@/tests/helpers/seeds.js";
 import { COOKIE_CONFIG } from "@/config/env.js";
-import { HTTP_STATUS } from "@/constants/index.js";
+import { ERROR_CODES, HTTP_STATUS } from "@/constants/index.js";
 import { makeJwt } from "@/tests/helpers/testUtils.js";
 
 let ownerId: string;
@@ -212,5 +215,94 @@ describe("Restaurant /me integration tests", () => {
 
       expect(res.status).toBe(HTTP_STATUS.NOT_FOUND);
     });
+  });
+});
+
+// Oracle: plan API contract — limit default 20 / max 100; sort (name ASC, id ASC); meta { nextCursor,
+// hasMore, total }; nextCursor null when hasMore false; total = all matching rows ignoring the cursor;
+// invalid cursor / limit → 400 VALIDATION_ERROR on that field.
+describe("GET /api/restaurants — cursor pagination", () => {
+  interface ListBody {
+    data: { id: string; name: string }[];
+    meta: { nextCursor: string | null; hasMore: boolean; total: number };
+  }
+
+  const seededIds: string[] = [];
+  let prefix: string;
+
+  beforeAll(async () => {
+    // no punctuation in the prefix — collations may ignore it when ordering
+    prefix = `ZZRT${Date.now()}`;
+    // inserted out of order, plus a duplicate name, to exercise the (name, id) sort end to end
+    for (const suffix of ["C", "A", "B", "B"]) {
+      const restaurant = await testSeeds.createRestaurant({ name: `${prefix}${suffix}` });
+      seededIds.push(restaurant.id);
+    }
+  });
+
+  afterAll(async () => {
+    await testPrisma.restaurant.deleteMany({ where: { id: { in: seededIds } } });
+  });
+
+  /** Follows nextCursor from the first page until hasMore is false; returns every page body. */
+  async function walkAllPages(limit: number): Promise<ListBody[]> {
+    const pages: ListBody[] = [];
+    let cursor: string | null = null;
+    // bounded — a cursor that never advances must fail the test, not hang it
+    for (let pageNo = 0; pageNo < 200; pageNo += 1) {
+      const res = await request(app)
+        .get("/api/restaurants")
+        .query(cursor ? { limit, cursor } : { limit });
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      const body = res.body as ListBody;
+      pages.push(body);
+      if (!body.meta.hasMore) return pages;
+      cursor = body.meta.nextCursor;
+    }
+    throw new Error("cursor walk did not terminate");
+  }
+
+  it("returns data plus meta { nextCursor, hasMore, total }, with total = every restaurant", async () => {
+    const res = await request(app).get("/api/restaurants").query({ limit: 2 });
+
+    expect(res.status).toBe(HTTP_STATUS.OK);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data).toHaveLength(2);
+    expect(res.body.meta).toEqual({
+      nextCursor: expect.any(String),
+      hasMore: true,
+      total: await testPrisma.restaurant.count(),
+    });
+  });
+
+  it("walking nextCursor with limit=2 returns every restaurant exactly once, in name order", async () => {
+    const pages = await walkAllPages(2);
+    const ids = pages.flatMap((page) => page.data.map((r) => r.id));
+    const names = pages.flatMap((page) => page.data.map((r) => r.name));
+
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(pages[0].meta.total);
+    expect(ids).toEqual(expect.arrayContaining(seededIds));
+    // our rows, relative to each other: A, B, B, C
+    const ourNames = names.filter((name) => name.startsWith(prefix));
+    expect(ourNames).toEqual([`${prefix}A`, `${prefix}B`, `${prefix}B`, `${prefix}C`]);
+    // the last page carries no cursor
+    expect(pages[pages.length - 1].meta).toMatchObject({ hasMore: false, nextCursor: null });
+  });
+
+  it("returns 400 VALIDATION_ERROR on field cursor for a garbage cursor", async () => {
+    const res = await request(app).get("/api/restaurants").query({ cursor: "garbage" });
+
+    expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+    expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+    expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["cursor"]);
+  });
+
+  it("returns 400 VALIDATION_ERROR on field limit for limit=101", async () => {
+    const res = await request(app).get("/api/restaurants").query({ limit: 101 });
+
+    expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+    expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+    expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["limit"]);
   });
 });

@@ -9,7 +9,11 @@
  *   GET /my-reservations 200 cross-customer isolation, GET /my-reservations 401 no auth,
  *   GET /my-reservations 403 owner role rejected,
  *   GET /owner-reservations 200 cross-restaurant isolation, GET /owner-reservations 401 no auth,
- *   GET /owner-reservations 403 customer role rejected,
+ *   GET /owner-reservations 403 customer role rejected, wrong role + invalid cursor still 403 (both routes),
+ *   GET list pagination — meta shape, limit=2/1 nextCursor walks return every row exactly once in
+ *   contract order (incl. a scheduledAt tie), view=upcoming (active incl. past, ASC) / history
+ *   (non-active, DESC) / all (DESC), owner search "john smi" + total, search combined with view,
+ *   customer search stripped, cross-view cursor / garbage cursor / limit=101 → 400 VALIDATION_ERROR,
  *   PUT /:id 200 happy path (update scheduledAt), PUT /:id 400 empty body (Zod refine),
  *   PUT /:id 400 non-active reservation, PUT /:id 403 cross-user update,
  *   PUT /:id 403 owner role rejected, PUT /:id 401 no auth, PUT /:id 404 not found,
@@ -31,7 +35,7 @@ import app from "@/app.js";
 import { testPrisma } from "@/tests/helpers/testPrismaClient.js";
 import { testSeeds } from "@/tests/helpers/seeds.js";
 import { COOKIE_CONFIG } from "@/config/env.js";
-import { HTTP_STATUS } from "@/constants/index.js";
+import { ERROR_CODES, HTTP_STATUS } from "@/constants/index.js";
 import { makeJwt } from "@/tests/helpers/testUtils.js";
 
 let customerId: string;
@@ -329,6 +333,29 @@ describe("Route auth guards — GET /my-reservations and GET /owner-reservations
 
     const res = await request(app)
       .get("/api/reservations/owner-reservations")
+      .set("Cookie", `${COOKIE_CONFIG.NAME}=${token}`);
+
+    expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
+  });
+
+  // Plan "Key gotchas": role checks run before query validation — a wrong role is a 403, not a 400.
+  it("GET /owner-reservations: customer gets 403 even with an invalid cursor", async () => {
+    const token = makeJwt(customer.id, "customer");
+
+    const res = await request(app)
+      .get("/api/reservations/owner-reservations")
+      .query({ cursor: "garbage", limit: 500 })
+      .set("Cookie", `${COOKIE_CONFIG.NAME}=${token}`);
+
+    expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
+  });
+
+  it("GET /my-reservations: owner gets 403 even with an invalid cursor", async () => {
+    const token = makeJwt(owner.id, "owner");
+
+    const res = await request(app)
+      .get("/api/reservations/my-reservations")
+      .query({ cursor: "garbage", view: "nope" })
       .set("Cookie", `${COOKIE_CONFIG.NAME}=${token}`);
 
     expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
@@ -680,5 +707,242 @@ describe("POST /api/reservations/:id/resolve", () => {
       .send({ status: "completed" });
 
     expect(res.status).toBe(HTTP_STATUS.NOT_FOUND);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// GET list routes — cursor pagination, view, search
+// ---------------------------------------------------------------------------
+
+// Oracle: plan API contract — view upcoming = status active (incl. unresolved past ones), sorted
+// (scheduledAt ASC, id ASC); history = status != active and all = no filter, both (scheduledAt DESC,
+// id DESC); search = every word must hit firstname / lastname / email; meta.total = all rows matching
+// view + search + scope; invalid cursor, cross-view cursor, limit > 100 → 400 VALIDATION_ERROR.
+describe("GET list routes — cursor pagination, view, search", () => {
+  interface ListBody {
+    data: { id: string; status: string }[];
+    meta: { nextCursor: string | null; hasMore: boolean; total: number };
+  }
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  // Rows are seeded directly (testSeeds bypasses booking rules), so fixed instants are fine.
+  const BASE = new Date(Date.UTC(2030, 2, 1, 19, 0, 0));
+  const PAST = new Date(Date.UTC(2020, 0, 1, 19, 0, 0));
+
+  let owner: { id: string };
+  let john: { id: string };
+  let mary: { id: string };
+  let restaurantId: string;
+  let ownerToken: string;
+  let maryToken: string;
+  // seeded reservation ids, by name
+  const r: Record<string, string> = {};
+
+  beforeAll(async () => {
+    owner = await testSeeds.createUser({ email: "page-owner@res-test.com", role: "owner" });
+    john = await testSeeds.createUser({
+      email: "jsmith@page-test.com",
+      role: "customer",
+      firstname: "John",
+      lastname: "Smith",
+    });
+    mary = await testSeeds.createUser({
+      email: "mjones@page-test.com",
+      role: "customer",
+      firstname: "Mary",
+      lastname: "Jones",
+    });
+    ownerToken = makeJwt(owner.id, "owner");
+    maryToken = makeJwt(mary.id, "customer");
+
+    const restaurant = await testSeeds.createRestaurant({ capacity: 10 });
+    restaurantId = restaurant.id;
+    await testPrisma.restaurant.update({
+      where: { id: restaurantId },
+      data: { owner: { connect: { id: owner.id } } },
+    });
+
+    const seed = async (
+      name: string,
+      customerId: string,
+      scheduledAt: Date,
+      status: "active" | "canceled" | "completed" | "no_show"
+    ): Promise<void> => {
+      r[name] = (await testSeeds.createReservation({ restaurantId, customerId, scheduledAt, status })).id;
+    };
+    // johnActiveA and johnActiveB share a scheduledAt — the id tiebreak decides their order
+    await seed("johnActiveA", john.id, new Date(BASE.getTime() + DAY_MS), "active");
+    await seed("johnActiveB", john.id, new Date(BASE.getTime() + DAY_MS), "active");
+    await seed("johnCanceled", john.id, new Date(BASE.getTime() + 2 * DAY_MS), "canceled");
+    await seed("maryActive", mary.id, new Date(BASE.getTime() + 3 * DAY_MS), "active");
+    await seed("maryNoShow", mary.id, new Date(BASE.getTime() + 4 * DAY_MS), "no_show");
+    await seed("maryCompleted", mary.id, new Date(BASE.getTime() - DAY_MS), "completed");
+    // past but never resolved by the owner — still "upcoming" per the contract
+    await seed("maryPastActive", mary.id, PAST, "active");
+  });
+
+  afterAll(async () => {
+    await testPrisma.reservation.deleteMany({ where: { restaurantId } });
+    await testPrisma.restaurant.delete({ where: { id: restaurantId } });
+    await testPrisma.user.deleteMany({ where: { id: { in: [owner.id, john.id, mary.id] } } });
+  });
+
+  /** The two tied rows in (id ASC) order — Postgres compares uuids bytewise, same as lowercase hex. */
+  function johnTiesAsc(): string[] {
+    return [r.johnActiveA, r.johnActiveB].sort();
+  }
+
+  async function getList(path: string, token: string, query: Record<string, string | number>) {
+    return request(app)
+      .get(`/api/reservations/${path}`)
+      .query(query)
+      .set("Cookie", `${COOKIE_CONFIG.NAME}=${token}`);
+  }
+
+  /** Follows nextCursor until hasMore is false; returns every id in page order. */
+  async function walkIds(
+    path: string,
+    token: string,
+    query: Record<string, string | number>
+  ): Promise<string[]> {
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    // bounded — a cursor that never advances must fail the test, not hang it
+    for (let pageNo = 0; pageNo < 20; pageNo += 1) {
+      const res = await getList(path, token, cursor ? { ...query, cursor } : query);
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      const body = res.body as ListBody;
+      ids.push(...body.data.map((row) => row.id));
+      if (!body.meta.hasMore) {
+        expect(body.meta.nextCursor).toBeNull();
+        return ids;
+      }
+      cursor = body.meta.nextCursor;
+    }
+    throw new Error("cursor walk did not terminate");
+  }
+
+  describe("GET /owner-reservations", () => {
+    it("returns meta { nextCursor, hasMore, total } next to data", async () => {
+      const res = await getList("owner-reservations", ownerToken, { limit: 2 });
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      expect(res.body.data).toHaveLength(2);
+      expect(res.body.meta).toEqual({ nextCursor: expect.any(String), hasMore: true, total: 7 });
+    });
+
+    it("view=all (default): walking with limit=2 returns every row exactly once, newest first", async () => {
+      const ids = await walkIds("owner-reservations", ownerToken, { limit: 2 });
+
+      expect(ids).toEqual([
+        r.maryNoShow,
+        r.maryActive,
+        r.johnCanceled,
+        ...johnTiesAsc().reverse(),
+        r.maryCompleted,
+        r.maryPastActive,
+      ]);
+    });
+
+    it("view=upcoming: only active rows (past unresolved included), soonest first, walked with limit=2", async () => {
+      const ids = await walkIds("owner-reservations", ownerToken, { view: "upcoming", limit: 2 });
+
+      expect(ids).toEqual([r.maryPastActive, ...johnTiesAsc(), r.maryActive]);
+    });
+
+    it("view=history: every non-active row, newest first, with total counting only those", async () => {
+      const res = await getList("owner-reservations", ownerToken, { view: "history" });
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      const body = res.body as ListBody;
+      expect(body.data.map((row) => row.id)).toEqual([r.maryNoShow, r.johnCanceled, r.maryCompleted]);
+      expect(body.data.every((row) => row.status !== "active")).toBe(true);
+      expect(body.meta.total).toBe(3);
+    });
+
+    it("search 'john smi' returns only John Smith's rows, and total reflects the search", async () => {
+      const res = await getList("owner-reservations", ownerToken, { search: "john smi" });
+
+      const body = res.body as ListBody;
+      expect(body.data.map((row) => row.id).sort()).toEqual(
+        [r.johnActiveA, r.johnActiveB, r.johnCanceled].sort()
+      );
+      expect(body.meta.total).toBe(3);
+    });
+
+    it("search combines with view — total reflects both", async () => {
+      const res = await getList("owner-reservations", ownerToken, { view: "upcoming", search: "SMITH" });
+
+      const body = res.body as ListBody;
+      expect(body.data.map((row) => row.id)).toEqual(johnTiesAsc());
+      expect(body.meta.total).toBe(2);
+    });
+
+    it("a cursor from view=upcoming used with view=history → 400 on field cursor", async () => {
+      const first = await getList("owner-reservations", ownerToken, { view: "upcoming", limit: 1 });
+      const upcomingCursor = (first.body as ListBody).meta.nextCursor as string;
+
+      const res = await getList("owner-reservations", ownerToken, { view: "history", cursor: upcomingCursor });
+
+      expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+      expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["cursor"]);
+    });
+
+    it("garbage cursor → 400 VALIDATION_ERROR on field cursor", async () => {
+      const res = await getList("owner-reservations", ownerToken, { cursor: "garbage" });
+
+      expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+      expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["cursor"]);
+    });
+
+    it("limit=101 → 400 VALIDATION_ERROR on field limit", async () => {
+      const res = await getList("owner-reservations", ownerToken, { limit: 101 });
+
+      expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+      expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["limit"]);
+    });
+  });
+
+  describe("GET /my-reservations", () => {
+    it("view=upcoming: only the customer's active rows, soonest first", async () => {
+      const res = await getList("my-reservations", maryToken, { view: "upcoming" });
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      const body = res.body as ListBody;
+      expect(body.data.map((row) => row.id)).toEqual([r.maryPastActive, r.maryActive]);
+      expect(body.meta).toEqual({ nextCursor: null, hasMore: false, total: 2 });
+    });
+
+    it("view=history: only the customer's non-active rows, newest first", async () => {
+      const res = await getList("my-reservations", maryToken, { view: "history" });
+
+      const body = res.body as ListBody;
+      expect(body.data.map((row) => row.id)).toEqual([r.maryNoShow, r.maryCompleted]);
+      expect(body.meta.total).toBe(2);
+    });
+
+    it("default view (all) walked with limit=1 returns every own row exactly once, newest first", async () => {
+      const ids = await walkIds("my-reservations", maryToken, { limit: 1 });
+
+      expect(ids).toEqual([r.maryNoShow, r.maryActive, r.maryCompleted, r.maryPastActive]);
+    });
+
+    it("ignores search (customer endpoint) — the query key is stripped, not applied", async () => {
+      const res = await getList("my-reservations", maryToken, { search: "nobody-matches-this" });
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      expect((res.body as ListBody).meta.total).toBe(4);
+    });
+
+    it("garbage cursor → 400 VALIDATION_ERROR on field cursor", async () => {
+      const res = await getList("my-reservations", maryToken, { cursor: "garbage" });
+
+      expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+      expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["cursor"]);
+    });
   });
 });

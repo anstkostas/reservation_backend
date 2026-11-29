@@ -2,7 +2,9 @@
  * Integration tests for restaurantRepository (direct calls against the test DB).
  * Type: integration (real I/O — repository functions + test DB, no HTTP layer).
  * Covers: findById (found, null, sees rows through a tx); findAll (returns owned + unowned);
- *   findAllLocalized / findByIdLocalized (el → the 1 matching row, en → 0 rows because English
+ *   findPageLocalized ((name, id) order, continues strictly after a keyset position, take respected,
+ *   duplicate-name tie paging returns every row exactly once); count (baseline + seeded rows);
+ *   findPageLocalized / findByIdLocalized (el → the 1 matching row, en → 0 rows because English
  *   lives on the canonical column, no translation → [], unknown id → null); findUnowned (only
  *   ownerId null); findByOwnerId (found, null, tx); findByOwnerIdWithTranslations (ALL rows
  *   unfiltered, null, tx); update (persists scalars + leaves others unchanged, null on unknown
@@ -12,7 +14,7 @@
  *   an existing owner → false, false on unknown id, rethrows FK violation for a missing user, tx
  *   rollback).
  * Not yet covered: none.
- * Possible expansions: findAllLocalized/findByIdLocalized with a translation row whose
+ * Possible expansions: findPageLocalized/findByIdLocalized with a translation row whose
  *   description is null (per-column fallback lives in the DTO, not here); upsertTranslation
  *   for a missing restaurant (FK violation).
  */
@@ -114,16 +116,85 @@ describe("restaurantRepository integration tests", () => {
     });
   });
 
-  describe("findAllLocalized", () => {
+  // Table-wide keyset reads. Our rows share a unique name prefix (no punctuation — collations may
+  // ignore it); starting "after" the bare prefix makes our rows the first ones in (name, id) order,
+  // so assertions only ever see rows this file created.
+  describe("findPageLocalized", () => {
+    let prefix: string;
+    let beforeOurRows: { name: string; id: string };
+
+    beforeAll(() => {
+      prefix = `ZZPG${Date.now()}`;
+      beforeOurRows = { name: prefix, id: "00000000-0000-0000-0000-000000000000" };
+    });
+
+    /** Seeds a restaurant whose name is prefix + suffix. */
+    async function seedNamed(suffix: string): Promise<Restaurant> {
+      const restaurant = await testSeeds.createRestaurant({ name: `${prefix}${suffix}` });
+      createdRestaurantIds.push(restaurant.id);
+      return restaurant;
+    }
+
+    // Oracle: plan API contract — restaurants sort by (name ASC, id ASC).
+    it("returns rows in name order regardless of insertion order", async () => {
+      const charlie = await seedNamed("C");
+      const alpha = await seedNamed("A");
+      const bravo = await seedNamed("B");
+
+      const page = await restaurantRepository.findPageLocalized({
+        locale: DEFAULT_LOCALE,
+        take: 3,
+        after: beforeOurRows,
+      });
+
+      expect(page.map((r) => r.id)).toEqual([alpha.id, bravo.id, charlie.id]);
+    });
+
+    it("continues strictly after the given (name, id) position and respects take", async () => {
+      const alpha = await seedNamed("A");
+      const bravo = await seedNamed("B");
+      await seedNamed("C");
+
+      const page = await restaurantRepository.findPageLocalized({
+        locale: DEFAULT_LOCALE,
+        take: 1,
+        after: { name: alpha.name, id: alpha.id },
+      });
+
+      expect(page.map((r) => r.id)).toEqual([bravo.id]);
+    });
+
+    // Key gotcha: names repeat — without the id tiebreak the cursor would skip or repeat rows.
+    it("pages through restaurants with identical names — every row exactly once, ties in id order", async () => {
+      const dupes = [await seedNamed("DUP"), await seedNamed("DUP"), await seedNamed("DUP")];
+      const expectedOrder = dupes.map((r) => r.id).sort();
+      const ours = new Set(expectedOrder);
+
+      const firstPage = await restaurantRepository.findPageLocalized({
+        locale: DEFAULT_LOCALE,
+        take: 2,
+        after: beforeOurRows,
+      });
+      const last = firstPage[firstPage.length - 1];
+      const secondPage = await restaurantRepository.findPageLocalized({
+        locale: DEFAULT_LOCALE,
+        take: 2,
+        after: { name: last.name, id: last.id },
+      });
+
+      const seen = [...firstPage, ...secondPage].map((r) => r.id).filter((id) => ours.has(id));
+      expect(seen).toEqual(expectedOrder);
+    });
+
     it("joins only the requested locale's row — 1 row when translated, [] when not", async () => {
-      const translated = await seedRestaurant();
-      const untranslated = await seedRestaurant();
+      const translated = await seedNamed("A");
+      const untranslated = await seedNamed("B");
       await seedTranslation(translated.id, GREEK, "Ελληνική περιγραφή");
 
-      const all = await restaurantRepository.findAllLocalized(GREEK);
+      const page = await restaurantRepository.findPageLocalized({ locale: GREEK, take: 2, after: beforeOurRows });
 
-      const withRow = all.find((r) => r.id === translated.id);
-      const withoutRow = all.find((r) => r.id === untranslated.id);
+      const withRow = page.find((r) => r.id === translated.id);
+      const withoutRow = page.find((r) => r.id === untranslated.id);
       expect(withRow?.translations).toHaveLength(1);
       expect(withRow?.translations[0]).toMatchObject({ locale: GREEK, description: "Ελληνική περιγραφή" });
       expect(withoutRow?.translations).toEqual([]);
@@ -132,12 +203,28 @@ describe("restaurantRepository integration tests", () => {
     // DOMAIN.md canonical-English fallback: English lives on Restaurant.description, never in
     // restaurant_translations — so the default locale joins no rows even when el exists.
     it("joins no rows for the default locale", async () => {
-      const translated = await seedRestaurant();
+      const translated = await seedNamed("A");
       await seedTranslation(translated.id, GREEK, "Ελληνική περιγραφή");
 
-      const all = await restaurantRepository.findAllLocalized(DEFAULT_LOCALE);
+      const page = await restaurantRepository.findPageLocalized({
+        locale: DEFAULT_LOCALE,
+        take: 1,
+        after: beforeOurRows,
+      });
 
-      expect(all.find((r) => r.id === translated.id)?.translations).toEqual([]);
+      expect(page.find((r) => r.id === translated.id)?.translations).toEqual([]);
+    });
+  });
+
+  // Table-wide count — compare against a testPrisma baseline, never a hardcoded total.
+  describe("count", () => {
+    it("counts every restaurant, owned or not", async () => {
+      const baseline = await testPrisma.restaurant.count();
+      const owner = await seedOwner();
+      await seedRestaurant(owner.id);
+      await seedRestaurant();
+
+      expect(await restaurantRepository.count()).toBe(baseline + 2);
     });
   });
 
@@ -153,7 +240,7 @@ describe("restaurantRepository integration tests", () => {
       expect(found?.translations[0].locale).toBe(GREEK);
     });
 
-    // DOMAIN.md canonical-English fallback — see findAllLocalized.
+    // DOMAIN.md canonical-English fallback — see findPageLocalized.
     it("joins no rows for the default locale even when another locale exists", async () => {
       const restaurant = await seedRestaurant();
       await seedTranslation(restaurant.id, GREEK, "Ελληνική περιγραφή");

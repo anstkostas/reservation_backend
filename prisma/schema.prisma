@@ -78,6 +78,10 @@ model Reservation {
   restaurant   Restaurant        @relation(fields: [restaurantId], references: [id])
   customer     User              @relation(fields: [customerId], references: [id])
 
+  // match the paginated list queries: filter by owner's restaurant / by customer, then keyset-sort on
+  // (scheduledAt, id); Postgres scans these backwards for the DESC views
+  @@index([restaurantId, scheduledAt, id])
+  @@index([customerId, scheduledAt, id])
   @@map("Reservations")
 }
 

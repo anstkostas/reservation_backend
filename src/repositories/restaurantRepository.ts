@@ -20,6 +20,12 @@ export type RestaurantEditableFields = Pick<
   "name" | "description" | "address" | "phone" | "capacity"
 >;
 
+/** Keyset position for the (name, id) sort. */
+export interface RestaurantKeyset {
+  name: string;
+  id: string;
+}
+
 export const restaurantRepository = {
   /**
    * Finds a single restaurant by primary key.
@@ -43,15 +49,39 @@ export const restaurantRepository = {
   },
 
   /**
-   * Finds all restaurants, each joined with its translation for [locale] (if one exists).
+   * Finds one keyset page of restaurants in (name, id) order, each joined with its
+   * translation for [locale] (if one exists).
    *
-   * @param {SupportedLocale} locale - Locale whose translation rows to include
+   * @param {object} options
+   * @param {SupportedLocale} options.locale - Locale whose translation rows to include
+   * @param {number} options.take - Max rows to return (callers pass page size + 1 to detect a next page)
+   * @param {RestaurantKeyset} [options.after] - Position of the last row already seen; omit for the first page
    * @returns {Promise<RestaurantWithTranslation[]>} Restaurants, each with 0 or 1 matching translation
    */
-  async findAllLocalized(locale: SupportedLocale): Promise<RestaurantWithTranslation[]> {
+  async findPageLocalized(options: {
+    locale: SupportedLocale;
+    take: number;
+    after?: RestaurantKeyset;
+  }): Promise<RestaurantWithTranslation[]> {
+    const { locale, take, after } = options;
     return prisma.restaurant.findMany({
+      // "after" = strictly later in (name, id) order; id breaks ties between equal names
+      where: after
+        ? { OR: [{ name: { gt: after.name } }, { name: after.name, id: { gt: after.id } }] }
+        : undefined,
       include: { translations: { where: { locale } } },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+      take,
     });
+  },
+
+  /**
+   * Counts all restaurants.
+   *
+   * @returns {Promise<number>} Total number of restaurants
+   */
+  async count(): Promise<number> {
+    return prisma.restaurant.count();
   },
 
   /**

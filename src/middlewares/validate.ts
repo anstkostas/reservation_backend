@@ -36,8 +36,19 @@ export function validate(
         )
       );
     }
-    // safe — req.body is typed as any; params/query need double-cast through unknown
-    (req as unknown as Record<string, unknown>)[property] = result.data;
+    if (property === "query") {
+      // Express 5 defines req.query as a getter-only accessor on the prototype — plain
+      // assignment throws in strict mode (ESM). An own data property shadows the getter.
+      Object.defineProperty(req, "query", {
+        value: result.data,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      });
+    } else {
+      // safe — req.body is typed as any; params needs a double-cast through unknown
+      (req as unknown as Record<string, unknown>)[property] = result.data;
+    }
     next();
   };
 }

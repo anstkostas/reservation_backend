@@ -268,6 +268,29 @@ const swaggerSpec = swaggerJSDoc({
           description:
             "Standard error response returned for validation, authentication, authorization, or not found errors.",
         },
+        PageMeta: {
+          type: "object",
+          required: ["nextCursor", "hasMore", "total"],
+          properties: {
+            nextCursor: {
+              type: "string",
+              nullable: true,
+              example: "eyJzb3J0IjoibmFtZSIsIm5hbWUiOiJCaXN0cm8iLCJpZCI6Ii4uLiJ9",
+              description:
+                "Opaque cursor for the next page — pass it back as `cursor`. Null when `hasMore` is false.",
+            },
+            hasMore: {
+              type: "boolean",
+              example: true,
+            },
+            total: {
+              type: "integer",
+              example: 42,
+              description: "Count of all rows matching the filters, ignoring the cursor.",
+            },
+          },
+          description: "Pagination info returned as a top-level `meta` field on paginated list endpoints.",
+        },
         SignupInput: {
           type: "object",
           required: ["email", "password", "firstname", "lastname", "role"],

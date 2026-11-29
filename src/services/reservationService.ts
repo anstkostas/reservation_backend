@@ -1,16 +1,86 @@
 import { prisma } from "@/config/prismaClient.js";
 import { Prisma, Role } from "../generated/prisma/index.js";
-import { restaurantRepository, reservationRepository } from "@/repositories/index.js";
-import { reservationOutputDTO, type ReservationOutput } from "@/dtos/index.js";
+import {
+  restaurantRepository,
+  reservationRepository,
+  type ReservationListFilter,
+  type SortDirection,
+} from "@/repositories/index.js";
+import {
+  paginatedOutputDTO,
+  reservationOutputDTO,
+  type Paginated,
+  type ReservationOutput,
+} from "@/dtos/index.js";
 import { validateReservationDateTime } from "@/utils/index.js";
 import { NotFoundError, ValidationError, ForbiddenError } from "@/errors/index.js";
-import { RESERVATION_STATUS, ERROR_CODES } from "@/constants/index.js";
+import {
+  RESERVATION_STATUS,
+  RESERVATION_VIEWS,
+  ERROR_CODES,
+  type ReservationView,
+} from "@/constants/index.js";
 import type {
   CreateReservationInput,
   UpdateReservationInput,
   ReservationStatusInput,
+  ListCustomerReservationsQuery,
+  ListOwnerReservationsQuery,
 } from "@/validation/index.js";
 import type { UserOutput } from "@/dtos/index.js";
+
+/** Maps a tab view to its status filter and sort direction (DOMAIN: upcoming = status active, soonest first). */
+function resolveView(view: ReservationView): {
+  statusFilter: Pick<ReservationListFilter, "status" | "excludeStatus">;
+  direction: SortDirection;
+} {
+  switch (view) {
+    case RESERVATION_VIEWS.UPCOMING:
+      return { statusFilter: { status: RESERVATION_STATUS.ACTIVE }, direction: "asc" };
+    case RESERVATION_VIEWS.HISTORY:
+      return { statusFilter: { excludeStatus: RESERVATION_STATUS.ACTIVE }, direction: "desc" };
+    case RESERVATION_VIEWS.ALL:
+      return { statusFilter: {}, direction: "desc" };
+  }
+}
+
+/**
+ * Fetches one keyset page of reservations inside [scope] for the requested tab view, plus the
+ * matching total. Shared tail of the owner and customer list methods (role checks stay in the callers).
+ *
+ * @param {Pick<ReservationListFilter, "restaurantId" | "customerId" | "searchTerms">} scope - Who the list belongs to, plus optional search terms
+ * @param {Pick<ListCustomerReservationsQuery, "view" | "limit" | "cursor">} query - Validated view, limit and decoded cursor
+ * @returns {Promise<Paginated<ReservationOutput>>} Reservation DTOs plus page meta
+ */
+async function fetchReservationPage(
+  scope: Pick<ReservationListFilter, "restaurantId" | "customerId" | "searchTerms">,
+  query: Pick<ListCustomerReservationsQuery, "view" | "limit" | "cursor">
+): Promise<Paginated<ReservationOutput>> {
+  const { statusFilter, direction } = resolveView(query.view);
+  const filter: ReservationListFilter = { ...scope, ...statusFilter };
+
+  // two independent reads, no transaction: total may drift by a row under concurrent writes — acceptable for a label
+  const [rows, total] = await Promise.all([
+    reservationRepository.findPage({
+      filter,
+      direction,
+      take: query.limit + 1,
+      after: query.cursor,
+    }),
+    reservationRepository.countMatching(filter),
+  ]);
+
+  return paginatedOutputDTO(rows, {
+    limit: query.limit,
+    total,
+    toItem: reservationOutputDTO,
+    toCursor: (row) => ({
+      view: query.view,
+      scheduledAt: row.scheduledAt.toISOString(),
+      id: row.id,
+    }),
+  });
+}
 
 export const reservationService = {
   /**
@@ -266,14 +336,18 @@ export const reservationService = {
   },
 
   /**
-   * Lists all reservations for a restaurant owner.
+   * Lists one page of reservations for a restaurant owner, filtered by tab view and optional customer search.
    *
    * @param {UserOutput} user - The authenticated owner from req.user
-   * @returns {Promise<ReservationOutput[]>} A list of reservation DTOs
+   * @param {ListOwnerReservationsQuery} query - Validated view, limit, decoded cursor and search term
+   * @returns {Promise<Paginated<ReservationOutput>>} Reservation DTOs plus page meta
    * @throws {ForbiddenError} If the user is not an owner
    * @throws {ValidationError} If the owner has no assigned restaurant
    */
-  async listOwnerReservations(user: UserOutput): Promise<ReservationOutput[]> {
+  async listOwnerReservations(
+    user: UserOutput,
+    query: ListOwnerReservationsQuery
+  ): Promise<Paginated<ReservationOutput>> {
     if (user.role !== Role.owner) {
       throw new ForbiddenError("Only owners can view active reservations", ERROR_CODES.RESERVATION_OWNER_ONLY);
     }
@@ -281,29 +355,32 @@ export const reservationService = {
     const restaurant = await restaurantRepository.findByOwnerId(user.id);
     if (!restaurant) throw new ValidationError("Owner has no assigned restaurant", [], ERROR_CODES.RESERVATION_OWNER_NO_RESTAURANT);
 
-    const reservations = await reservationRepository.findAll({
-      restaurantId: restaurant.id,
-    });
-
-    return reservations.map(reservationOutputDTO);
+    return fetchReservationPage(
+      {
+        restaurantId: restaurant.id,
+        // "john smi" → ["john", "smi"]; the schema already trimmed it, so no empty terms
+        searchTerms: query.search?.split(/\s+/),
+      },
+      query
+    );
   },
 
   /**
-   * Lists all reservations for a customer.
+   * Lists one page of reservations for a customer, filtered by tab view.
    *
    * @param {UserOutput} customer - The authenticated customer from req.user
-   * @returns {Promise<ReservationOutput[]>} A list of reservation DTOs
+   * @param {ListCustomerReservationsQuery} query - Validated view, limit and decoded cursor
+   * @returns {Promise<Paginated<ReservationOutput>>} Reservation DTOs plus page meta
    * @throws {ForbiddenError} If the user is not a customer
    */
-  async listCustomerReservations(customer: UserOutput): Promise<ReservationOutput[]> {
+  async listCustomerReservations(
+    customer: UserOutput,
+    query: ListCustomerReservationsQuery
+  ): Promise<Paginated<ReservationOutput>> {
     if (customer.role !== Role.customer) {
       throw new ForbiddenError("Only customers can view their reservations", ERROR_CODES.RESERVATION_CUSTOMER_ONLY);
     }
 
-    const reservations = await reservationRepository.findAll({
-      customerId: customer.id,
-    });
-
-    return reservations.map(reservationOutputDTO);
+    return fetchReservationPage({ customerId: customer.id }, query);
   },
 };
