@@ -131,7 +131,7 @@ export const reservationService = {
         throw new ValidationError(
           "You already have a reservation within 4 hours of this time",
           [],
-          ERROR_CODES.RESERVATION_TIME_INVALID
+          ERROR_CODES.RESERVATION_TIME_CONFLICT
         );
       }
 
@@ -221,7 +221,7 @@ export const reservationService = {
           throw new ValidationError(
             "You already have a reservation within 4 hours of this time",
             [],
-            ERROR_CODES.RESERVATION_TIME_INVALID
+            ERROR_CODES.RESERVATION_TIME_CONFLICT
           );
         }
 

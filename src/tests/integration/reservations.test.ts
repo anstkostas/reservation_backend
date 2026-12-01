@@ -104,6 +104,7 @@ describe("Reservation integration tests", () => {
 
     expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(res.body.message).toMatch(/4 hours/);
+    expect(res.body.code).toBe(ERROR_CODES.RESERVATION_TIME_CONFLICT);
   });
 
   it("rejects a reservation when the restaurant is at capacity for that slot", async () => {

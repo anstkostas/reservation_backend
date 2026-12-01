@@ -28,7 +28,7 @@ import { restaurantRepository, reservationRepository } from "@/repositories/inde
 import { validateReservationDateTime, decodeCursor } from "@/utils/index.js";
 import { prisma } from "@/config/prismaClient.js";
 import { NotFoundError, ValidationError, ForbiddenError } from "@/errors/index.js";
-import { RESERVATION_STATUS, RESERVATION_VIEWS } from "@/constants/index.js";
+import { ERROR_CODES, RESERVATION_STATUS, RESERVATION_VIEWS } from "@/constants/index.js";
 import { Role, type Reservation, type Restaurant } from "../../generated/prisma/index.js";
 import type { UserOutput } from "@/dtos/index.js";
 
@@ -178,6 +178,8 @@ describe("reservationService", () => {
       expect((thrown as ValidationError).message).toBe(
         "You already have a reservation within 4 hours of this time",
       );
+      // Own code (not RESERVATION_TIME_INVALID) so clients can name the 4-hour rule.
+      expect((thrown as ValidationError).code).toBe(ERROR_CODES.RESERVATION_TIME_CONFLICT);
     });
 
     it("throws ValidationError when active reservations have reached capacity", async () => {
@@ -325,6 +327,7 @@ describe("reservationService", () => {
       expect((thrown as ValidationError).message).toBe(
         "You already have a reservation within 4 hours of this time",
       );
+      expect((thrown as ValidationError).code).toBe(ERROR_CODES.RESERVATION_TIME_CONFLICT);
     });
 
     it("throws NotFoundError when the restaurant no longer exists during a reschedule", async () => {
