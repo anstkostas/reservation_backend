@@ -8,8 +8,7 @@
  *   email case-insensitively, joined restaurant + customer projection without password/role);
  *   countMatching (scope, status / excludeStatus, searchTerms combined); update (persists,
  *   null on unknown id, rethrows out-of-range people, tx rollback); delete (removes, null on
- *   unknown id, rethrows malformed id, tx rollback); count (restaurantId, customerId, status);
- *   countActiveBySlot (active rows at the exact slot regardless of people, ignores non-active
+ *   unknown id, rethrows malformed id, tx rollback); countActiveBySlot (active rows at the exact slot regardless of people, ignores non-active
  *   statuses / other times / other restaurants, tx read, holds FOR UPDATE row locks inside a
  *   tx); findActiveByCustomerInWindow (conflict just inside ±4h, none just outside, exact ±4h
  *   boundary, any restaurant, ignores non-active and other customers, excludeId, tx read).
@@ -486,40 +485,6 @@ describe("reservationRepository integration tests", () => {
       await inRolledBackTx((tx) => reservationRepository.delete(reservation.id, tx));
 
       expect(await testPrisma.reservation.findUnique({ where: { id: reservation.id } })).not.toBeNull();
-    });
-  });
-
-  describe("count", () => {
-    it("counts only the given restaurant's reservations", async () => {
-      const otherRestaurant = await seedRestaurant();
-      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
-      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: at(SLOT, 6 * HOUR_MS) });
-      await seedReservation({ restaurantId: otherRestaurant.id, customerId: customer.id });
-
-      expect(await reservationRepository.count({ restaurantId: restaurant.id })).toBe(2);
-    });
-
-    it("counts only the given customer's reservations", async () => {
-      const otherCustomer = await seedCustomer();
-      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
-      await seedReservation({ restaurantId: restaurant.id, customerId: otherCustomer.id });
-
-      expect(await reservationRepository.count({ customerId: customer.id })).toBe(1);
-    });
-
-    // JSDoc: optional filter includes status.
-    it("counts only reservations with the given status", async () => {
-      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
-      await seedReservation({
-        restaurantId: restaurant.id,
-        customerId: customer.id,
-        scheduledAt: at(SLOT, 6 * HOUR_MS),
-        status: "canceled",
-      });
-
-      expect(
-        await reservationRepository.count({ restaurantId: restaurant.id, status: RESERVATION_STATUS.CANCELED })
-      ).toBe(1);
     });
   });
 

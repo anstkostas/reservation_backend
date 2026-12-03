@@ -3,12 +3,6 @@ import { Prisma, type Reservation, type ReservationStatus } from "../generated/p
 import { PRISMA_ERROR_CODES, RESERVATION_BUFFER_HOURS, RESERVATION_STATUS } from "@/constants/index.js";
 import type { ReservationWithRelations } from "@/dtos/reservationDTO.js";
 
-interface ReservationFilter {
-  restaurantId?: string;
-  customerId?: string;
-  status?: ReservationStatus;
-}
-
 /** Direction of the (scheduledAt, id) sort. */
 export type SortDirection = "asc" | "desc";
 
@@ -197,20 +191,6 @@ export const reservationRepository = {
       }
       throw err;
     }
-  },
-
-  /**
-   * Counts reservations matching the given filter.
-   *
-   * @param {ReservationFilter} [filter={}] - Optional filter: restaurantId, customerId, status
-   * @returns {Promise<number>} Total count of matching reservations
-   */
-  async count(filter: ReservationFilter = {}): Promise<number> {
-    const where: Prisma.ReservationWhereInput = {};
-    if (filter.restaurantId) where.restaurantId = filter.restaurantId;
-    if (filter.customerId) where.customerId = filter.customerId;
-    if (filter.status) where.status = { equals: filter.status };
-    return prisma.reservation.count({ where });
   },
 
   /**
