@@ -75,9 +75,10 @@ export const listOwnerReservationsQuerySchema = z
       .string()
       .trim()
       .max(PAGINATION.MAX_SEARCH_LENGTH)
-      .optional()
       // whitespace-only search is the same as no search
-      .transform((term) => term || undefined),
+      .transform((term) => term || undefined)
+      // outermost, so Zod 4 infers an optional key (`search?:`), not a required `string | undefined`
+      .optional(),
   })
   .superRefine(cursorMatchesView);
 
