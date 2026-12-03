@@ -27,8 +27,5 @@ export function makeJwt(id: string, role: "customer" | "owner"): string {
  * @returns Signed JWT string that is already expired
  */
 export function makeExpiredJwt(id: string, role: "customer" | "owner"): string {
-  return jwt.sign(
-    { id, role, exp: Math.floor(Date.now() / 1000) - 10 },
-    AUTH_CONFIG.JWT_SECRET
-  );
+  return jwt.sign({ id, role, exp: Math.floor(Date.now() / 1000) - 10 }, AUTH_CONFIG.JWT_SECRET);
 }

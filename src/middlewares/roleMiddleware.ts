@@ -16,7 +16,12 @@ import { ERROR_CODES } from "@/constants/index.js";
 export function requireRole(requiredRole: Role): RequestHandler {
   return function roleMiddleware(req: Request, _res: Response, next: NextFunction): void {
     if (!req.user || req.user.role !== requiredRole) {
-      return next(new ForbiddenError("You do not have permission to access this resource", ERROR_CODES.FORBIDDEN));
+      return next(
+        new ForbiddenError(
+          "You do not have permission to access this resource",
+          ERROR_CODES.FORBIDDEN
+        )
+      );
     }
     next();
   };

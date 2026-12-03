@@ -19,20 +19,18 @@ import { userService } from "./userService.js";
  * @returns {Promise<AuthTokens>}
  */
 async function generateTokens(userId: string, role: string): Promise<AuthTokens> {
-  const accessToken = jwt.sign(
-    { id: userId, role },
-    AUTH_CONFIG.JWT_SECRET,
-    { expiresIn: AUTH_CONFIG.JWT_EXPIRES_IN as ms.StringValue },
-  );
+  const accessToken = jwt.sign({ id: userId, role }, AUTH_CONFIG.JWT_SECRET, {
+    expiresIn: AUTH_CONFIG.JWT_EXPIRES_IN as ms.StringValue,
+  });
 
-  const rawRefreshToken = jwt.sign(
-    { id: userId },
-    REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET,
-    { expiresIn: REFRESH_AUTH_CONFIG.REFRESH_TOKEN_EXPIRES_IN as ms.StringValue },
-  );
+  const rawRefreshToken = jwt.sign({ id: userId }, REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET, {
+    expiresIn: REFRESH_AUTH_CONFIG.REFRESH_TOKEN_EXPIRES_IN as ms.StringValue,
+  });
 
   const familyId = uuidv4();
-  const expiresAt = new Date(Date.now() + ms(REFRESH_AUTH_CONFIG.REFRESH_TOKEN_EXPIRES_IN as ms.StringValue));
+  const expiresAt = new Date(
+    Date.now() + ms(REFRESH_AUTH_CONFIG.REFRESH_TOKEN_EXPIRES_IN as ms.StringValue)
+  );
 
   await refreshTokenRepository.create(rawRefreshToken, userId, familyId, expiresAt);
 
@@ -52,12 +50,20 @@ export const authService = {
 
     const user = await userRepository.findByEmail(email);
     if (!user) {
-      throw new ValidationError("Invalid email or password", [], ERROR_CODES.AUTH_INVALID_CREDENTIALS);
+      throw new ValidationError(
+        "Invalid email or password",
+        [],
+        ERROR_CODES.AUTH_INVALID_CREDENTIALS
+      );
     }
 
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) {
-      throw new ValidationError("Invalid email or password", [], ERROR_CODES.AUTH_INVALID_CREDENTIALS);
+      throw new ValidationError(
+        "Invalid email or password",
+        [],
+        ERROR_CODES.AUTH_INVALID_CREDENTIALS
+      );
     }
 
     const tokens = await generateTokens(user.id, user.role);
@@ -102,12 +108,14 @@ export const authService = {
     // Step 1 — verify JWT signature and expiry
     let payload: { id: string };
     try {
-      payload = jwt.verify(
-        rawRefreshToken,
-        REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET,
-      ) as { id: string };
+      payload = jwt.verify(rawRefreshToken, REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET) as {
+        id: string;
+      };
     } catch {
-      throw new NotAuthenticatedError("Invalid or expired refresh token", ERROR_CODES.AUTH_REFRESH_INVALID);
+      throw new NotAuthenticatedError(
+        "Invalid or expired refresh token",
+        ERROR_CODES.AUTH_REFRESH_INVALID
+      );
     }
 
     // Step 2 — look up in DB (handles reuse detection)
@@ -117,7 +125,10 @@ export const authService = {
       // Token passed JWT verification but is not in DB — already rotated.
       // This is a reuse attack — invalidate ALL sessions for this user.
       await refreshTokenRepository.deleteAllForUser(payload.id);
-      throw new NotAuthenticatedError("Refresh token reuse detected — all sessions invalidated", ERROR_CODES.AUTH_REFRESH_REUSE);
+      throw new NotAuthenticatedError(
+        "Refresh token reuse detected — all sessions invalidated",
+        ERROR_CODES.AUTH_REFRESH_REUSE
+      );
     }
 
     // Step 3 — belt-and-suspenders expiry check
@@ -135,17 +146,15 @@ export const authService = {
 
     // Step 5 — rotate: delete old row, issue new tokens preserving the familyId
     await refreshTokenRepository.deleteById(record.id);
-    const newAccessToken = jwt.sign(
-      { id: user.id, role: user.role },
-      AUTH_CONFIG.JWT_SECRET,
-      { expiresIn: AUTH_CONFIG.JWT_EXPIRES_IN as ms.StringValue },
+    const newAccessToken = jwt.sign({ id: user.id, role: user.role }, AUTH_CONFIG.JWT_SECRET, {
+      expiresIn: AUTH_CONFIG.JWT_EXPIRES_IN as ms.StringValue,
+    });
+    const newRawRefreshToken = jwt.sign({ id: user.id }, REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET, {
+      expiresIn: REFRESH_AUTH_CONFIG.REFRESH_TOKEN_EXPIRES_IN as ms.StringValue,
+    });
+    const expiresAt = new Date(
+      Date.now() + ms(REFRESH_AUTH_CONFIG.REFRESH_TOKEN_EXPIRES_IN as ms.StringValue)
     );
-    const newRawRefreshToken = jwt.sign(
-      { id: user.id },
-      REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET,
-      { expiresIn: REFRESH_AUTH_CONFIG.REFRESH_TOKEN_EXPIRES_IN as ms.StringValue },
-    );
-    const expiresAt = new Date(Date.now() + ms(REFRESH_AUTH_CONFIG.REFRESH_TOKEN_EXPIRES_IN as ms.StringValue));
     // Reuse the same familyId — this groups all rotated tokens from one login session.
     // On reuse detection, deleteAllForUser is used (not deleteByFamily) because the
     // DB record is absent and the family cannot be identified without it.

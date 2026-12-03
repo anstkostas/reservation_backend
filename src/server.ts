@@ -27,7 +27,7 @@ async function connectWithRetry(): Promise<void> {
     } catch (err) {
       console.error(
         `[LOG] server.connectWithRetry: Database not ready, retrying in ${DB_CONNECT_RETRY_DELAY_MS}ms —`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? err.message : err
       );
       await new Promise((resolve) => setTimeout(resolve, DB_CONNECT_RETRY_DELAY_MS));
     }

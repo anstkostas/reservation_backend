@@ -101,7 +101,10 @@ describe("reservationRepository integration tests", () => {
   afterEach(async () => {
     await testPrisma.reservation.deleteMany({
       where: {
-        OR: [{ restaurantId: { in: createdRestaurantIds } }, { customerId: { in: createdUserIds } }],
+        OR: [
+          { restaurantId: { in: createdRestaurantIds } },
+          { customerId: { in: createdUserIds } },
+        ],
       },
     });
     await testPrisma.restaurant.deleteMany({ where: { id: { in: createdRestaurantIds } } });
@@ -132,11 +135,15 @@ describe("reservationRepository integration tests", () => {
         customerId: customer.id,
         status: RESERVATION_STATUS.ACTIVE,
       });
-      expect(await testPrisma.reservation.findUnique({ where: { id: created.id } })).toEqual(created);
+      expect(await testPrisma.reservation.findUnique({ where: { id: created.id } })).toEqual(
+        created
+      );
     });
 
     it("writes through the passed transaction — rolled back with it", async () => {
-      const createdInTx = await inRolledBackTx((tx) => reservationRepository.create(reservationInput(), tx));
+      const createdInTx = await inRolledBackTx((tx) =>
+        reservationRepository.create(reservationInput(), tx)
+      );
 
       expect(await testPrisma.reservation.findUnique({ where: { id: createdInTx.id } })).toBeNull();
     });
@@ -144,7 +151,10 @@ describe("reservationRepository integration tests", () => {
 
   describe("findById", () => {
     it("returns the reservation with that id", async () => {
-      const reservation = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const reservation = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
       expect(await reservationRepository.findById(reservation.id)).toEqual(reservation);
     });
@@ -173,7 +183,9 @@ describe("reservationRepository integration tests", () => {
       filter: ReservationListFilter,
       direction: SortDirection = "desc"
     ): Promise<string[]> {
-      return (await reservationRepository.findPage({ filter, direction, take: PAGE })).map((r) => r.id);
+      return (await reservationRepository.findPage({ filter, direction, take: PAGE })).map(
+        (r) => r.id
+      );
     }
 
     /** Walks every page of [filter] with a tiny page size, feeding each page's last row back as `after`. */
@@ -233,7 +245,10 @@ describe("reservationRepository integration tests", () => {
         status: "canceled",
       });
 
-      const ids = await pageIds({ restaurantId: restaurant.id, status: RESERVATION_STATUS.CANCELED });
+      const ids = await pageIds({
+        restaurantId: restaurant.id,
+        status: RESERVATION_STATUS.CANCELED,
+      });
 
       expect(ids).toEqual([canceled.id]);
     });
@@ -260,7 +275,10 @@ describe("reservationRepository integration tests", () => {
         status: "no_show",
       });
 
-      const ids = await pageIds({ restaurantId: restaurant.id, excludeStatus: RESERVATION_STATUS.ACTIVE });
+      const ids = await pageIds({
+        restaurantId: restaurant.id,
+        excludeStatus: RESERVATION_STATUS.ACTIVE,
+      });
 
       expect(ids.sort()).toEqual([canceled.id, completed.id, noShow.id].sort());
     });
@@ -270,7 +288,11 @@ describe("reservationRepository integration tests", () => {
       const otherCustomer = await seedCustomer();
       // a distinctive instant pair so a keyset just after it scopes the table-wide read to our rows
       const far = new Date(Date.UTC(2031, 5, 1, 12, 0, 0));
-      const first = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: far });
+      const first = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: far,
+      });
       const second = await seedReservation({
         restaurantId: otherRestaurant.id,
         customerId: otherCustomer.id,
@@ -288,7 +310,11 @@ describe("reservationRepository integration tests", () => {
     });
 
     it("orders by scheduledAt — latest first for desc, soonest first for asc", async () => {
-      const middle = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: SLOT });
+      const middle = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: SLOT,
+      });
       const earliest = await seedReservation({
         restaurantId: restaurant.id,
         customerId: customer.id,
@@ -300,13 +326,25 @@ describe("reservationRepository integration tests", () => {
         scheduledAt: at(SLOT, 24 * HOUR_MS),
       });
 
-      expect(await pageIds({ customerId: customer.id }, "desc")).toEqual([latest.id, middle.id, earliest.id]);
-      expect(await pageIds({ customerId: customer.id }, "asc")).toEqual([earliest.id, middle.id, latest.id]);
+      expect(await pageIds({ customerId: customer.id }, "desc")).toEqual([
+        latest.id,
+        middle.id,
+        earliest.id,
+      ]);
+      expect(await pageIds({ customerId: customer.id }, "asc")).toEqual([
+        earliest.id,
+        middle.id,
+        latest.id,
+      ]);
     });
 
     it("respects take", async () => {
       await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
-      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: at(SLOT, HOUR_MS) });
+      await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: at(SLOT, HOUR_MS),
+      });
 
       const page = await reservationRepository.findPage({
         filter: { restaurantId: restaurant.id },
@@ -328,7 +366,13 @@ describe("reservationRepository integration tests", () => {
         });
         const ties: Reservation[] = [];
         for (let i = 0; i < 4; i += 1) {
-          ties.push(await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: SLOT }));
+          ties.push(
+            await seedReservation({
+              restaurantId: restaurant.id,
+              customerId: customer.id,
+              scheduledAt: SLOT,
+            })
+          );
         }
         const after = await seedReservation({
           restaurantId: restaurant.id,
@@ -359,9 +403,15 @@ describe("reservationRepository integration tests", () => {
         johnSmith = await seedNamedCustomer("John", "Smith");
         johnDoe = await seedNamedCustomer("John", "Doe");
         marySmithers = await seedNamedCustomer("Mary", "Smithers");
-        johnSmithRes = await seedReservation({ restaurantId: restaurant.id, customerId: johnSmith.id });
+        johnSmithRes = await seedReservation({
+          restaurantId: restaurant.id,
+          customerId: johnSmith.id,
+        });
         johnDoeRes = await seedReservation({ restaurantId: restaurant.id, customerId: johnDoe.id });
-        marySmithersRes = await seedReservation({ restaurantId: restaurant.id, customerId: marySmithers.id });
+        marySmithersRes = await seedReservation({
+          restaurantId: restaurant.id,
+          customerId: marySmithers.id,
+        });
       });
 
       it("a two-word search matches only customers where each word hits some field", async () => {
@@ -377,7 +427,10 @@ describe("reservationRepository integration tests", () => {
       });
 
       it("words may hit different fields — first name + last name", async () => {
-        const ids = await pageIds({ restaurantId: restaurant.id, searchTerms: ["mary", "smithers"] });
+        const ids = await pageIds({
+          restaurantId: restaurant.id,
+          searchTerms: ["mary", "smithers"],
+        });
 
         expect(ids).toEqual([marySmithersRes.id]);
       });
@@ -424,12 +477,17 @@ describe("reservationRepository integration tests", () => {
 
   describe("update", () => {
     it("returns the updated reservation and persists the change", async () => {
-      const reservation = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const reservation = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
       const updated = await reservationRepository.update(reservation.id, { people: 6 });
 
       expect(updated?.people).toBe(6);
-      const stored = await testPrisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } });
+      const stored = await testPrisma.reservation.findUniqueOrThrow({
+        where: { id: reservation.id },
+      });
       expect(stored).toEqual({ ...reservation, people: 6 });
     });
 
@@ -440,31 +498,46 @@ describe("reservationRepository integration tests", () => {
     // JSDoc @throws: only P2025 maps to null; any other DB error propagates.
     // Trigger: people is a Postgres Int (32-bit), so 2^31 is out of range.
     it("rethrows a non-not-found error (people out of Int range) and leaves the row unchanged", async () => {
-      const reservation = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const reservation = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
-      await expect(reservationRepository.update(reservation.id, { people: 2 ** 31 })).rejects.toThrow();
+      await expect(
+        reservationRepository.update(reservation.id, { people: 2 ** 31 })
+      ).rejects.toThrow();
 
-      const stored = await testPrisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } });
+      const stored = await testPrisma.reservation.findUniqueOrThrow({
+        where: { id: reservation.id },
+      });
       expect(stored.people).toBe(reservation.people);
     });
 
     // JSDoc: tx must be forwarded so the write is part of the same atomic operation.
     it("writes through the passed transaction — rolled back with it", async () => {
-      const reservation = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const reservation = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
       const updatedInTx = await inRolledBackTx((tx) =>
         reservationRepository.update(reservation.id, { status: RESERVATION_STATUS.CANCELED }, tx)
       );
 
       expect(updatedInTx?.status).toBe(RESERVATION_STATUS.CANCELED);
-      const stored = await testPrisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } });
+      const stored = await testPrisma.reservation.findUniqueOrThrow({
+        where: { id: reservation.id },
+      });
       expect(stored.status).toBe(RESERVATION_STATUS.ACTIVE);
     });
   });
 
   describe("delete", () => {
     it("returns the deleted reservation and removes the row", async () => {
-      const reservation = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const reservation = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
       expect(await reservationRepository.delete(reservation.id)).toEqual(reservation);
       expect(await testPrisma.reservation.findUnique({ where: { id: reservation.id } })).toBeNull();
@@ -480,11 +553,16 @@ describe("reservationRepository integration tests", () => {
     });
 
     it("writes through the passed transaction — rolled back with it", async () => {
-      const reservation = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const reservation = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
       await inRolledBackTx((tx) => reservationRepository.delete(reservation.id, tx));
 
-      expect(await testPrisma.reservation.findUnique({ where: { id: reservation.id } })).not.toBeNull();
+      expect(
+        await testPrisma.reservation.findUnique({ where: { id: reservation.id } })
+      ).not.toBeNull();
     });
   });
 
@@ -493,12 +571,20 @@ describe("reservationRepository integration tests", () => {
     let johnSmith: User;
 
     beforeEach(async () => {
-      johnSmith = await testSeeds.createUser({ email: nextEmail(), firstname: "John", lastname: "Smith" });
+      johnSmith = await testSeeds.createUser({
+        email: nextEmail(),
+        firstname: "John",
+        lastname: "Smith",
+      });
       createdUserIds.push(johnSmith.id);
       const otherRestaurant = await seedRestaurant();
       // our restaurant: 2 active (one is John Smith's) + 1 canceled; the other restaurant: 1 active
       await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
-      await seedReservation({ restaurantId: restaurant.id, customerId: johnSmith.id, scheduledAt: at(SLOT, HOUR_MS) });
+      await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: johnSmith.id,
+        scheduledAt: at(SLOT, HOUR_MS),
+      });
       await seedReservation({
         restaurantId: restaurant.id,
         customerId: customer.id,
@@ -515,7 +601,10 @@ describe("reservationRepository integration tests", () => {
 
     it("respects status and excludeStatus", async () => {
       expect(
-        await reservationRepository.countMatching({ restaurantId: restaurant.id, status: RESERVATION_STATUS.ACTIVE })
+        await reservationRepository.countMatching({
+          restaurantId: restaurant.id,
+          status: RESERVATION_STATUS.ACTIVE,
+        })
       ).toBe(2);
       expect(
         await reservationRepository.countMatching({
@@ -548,7 +637,11 @@ describe("reservationRepository integration tests", () => {
     it("counts each active reservation at the exact slot once, whatever its party size", async () => {
       const secondCustomer = await seedCustomer();
       await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, people: 8 });
-      await seedReservation({ restaurantId: restaurant.id, customerId: secondCustomer.id, people: 1 });
+      await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: secondCustomer.id,
+        people: 1,
+      });
 
       expect(await reservationRepository.countActiveBySlot(restaurant.id, SLOT)).toBe(2);
     });
@@ -567,7 +660,11 @@ describe("reservationRepository integration tests", () => {
     it("ignores other time slots and other restaurants", async () => {
       const otherRestaurant = await seedRestaurant();
       const otherCustomer = await seedCustomer();
-      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt: at(SLOT, 30 * MINUTE_MS) });
+      await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: at(SLOT, 30 * MINUTE_MS),
+      });
       await seedReservation({ restaurantId: otherRestaurant.id, customerId: otherCustomer.id });
 
       expect(await reservationRepository.countActiveBySlot(restaurant.id, SLOT)).toBe(0);
@@ -585,7 +682,10 @@ describe("reservationRepository integration tests", () => {
     // DOMAIN.md / JSDoc: inside the booking transaction the counted rows are locked FOR UPDATE,
     // so a concurrent booking cannot read-then-write the same slot (overbooking guard).
     it("locks the counted rows inside a transaction", async () => {
-      const reservation = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const reservation = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
       const lockAttemptWhileHeld = await inRolledBackTx(async (tx) => {
         await reservationRepository.countActiveBySlot(restaurant.id, SLOT, tx);
@@ -601,10 +701,19 @@ describe("reservationRepository integration tests", () => {
   describe("findActiveByCustomerInWindow", () => {
     // DOMAIN.md: a customer cannot have two active reservations within 4 hours of each other.
     it("finds an active reservation just inside the window, after or before", async () => {
-      const existing = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const existing = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
-      const after = await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, BUFFER_MS - MINUTE_MS));
-      const before = await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, -(BUFFER_MS - MINUTE_MS)));
+      const after = await reservationRepository.findActiveByCustomerInWindow(
+        customer.id,
+        at(SLOT, BUFFER_MS - MINUTE_MS)
+      );
+      const before = await reservationRepository.findActiveByCustomerInWindow(
+        customer.id,
+        at(SLOT, -(BUFFER_MS - MINUTE_MS))
+      );
 
       expect(after?.id).toBe(existing.id);
       expect(before?.id).toBe(existing.id);
@@ -614,38 +723,63 @@ describe("reservationRepository integration tests", () => {
       await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
 
       expect(
-        await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, BUFFER_MS + MINUTE_MS))
+        await reservationRepository.findActiveByCustomerInWindow(
+          customer.id,
+          at(SLOT, BUFFER_MS + MINUTE_MS)
+        )
       ).toBeNull();
       expect(
-        await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, -(BUFFER_MS + MINUTE_MS)))
+        await reservationRepository.findActiveByCustomerInWindow(
+          customer.id,
+          at(SLOT, -(BUFFER_MS + MINUTE_MS))
+        )
       ).toBeNull();
     });
 
     // DOMAIN.md: the buffer is inclusive — exactly 4 hours apart is still a conflict.
     it("treats exactly 4 hours apart as a conflict", async () => {
-      const existing = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const existing = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
-      expect((await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, BUFFER_MS)))?.id).toBe(
-        existing.id
-      );
-      expect((await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, -BUFFER_MS)))?.id).toBe(
-        existing.id
-      );
+      expect(
+        (await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, BUFFER_MS)))
+          ?.id
+      ).toBe(existing.id);
+      expect(
+        (
+          await reservationRepository.findActiveByCustomerInWindow(
+            customer.id,
+            at(SLOT, -BUFFER_MS)
+          )
+        )?.id
+      ).toBe(existing.id);
     });
 
     // DOMAIN.md: the buffer applies at any restaurant.
     it("finds a conflict at a different restaurant", async () => {
       const otherRestaurant = await seedRestaurant();
-      const existing = await seedReservation({ restaurantId: otherRestaurant.id, customerId: customer.id });
+      const existing = await seedReservation({
+        restaurantId: otherRestaurant.id,
+        customerId: customer.id,
+      });
 
-      const found = await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, HOUR_MS));
+      const found = await reservationRepository.findActiveByCustomerInWindow(
+        customer.id,
+        at(SLOT, HOUR_MS)
+      );
 
       expect(found?.id).toBe(existing.id);
     });
 
     // DOMAIN.md: only *active* reservations conflict.
     it("ignores non-active reservations", async () => {
-      await seedReservation({ restaurantId: restaurant.id, customerId: customer.id, status: "canceled" });
+      await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        status: "canceled",
+      });
       await seedReservation({
         restaurantId: restaurant.id,
         customerId: customer.id,
@@ -653,22 +787,34 @@ describe("reservationRepository integration tests", () => {
         status: "completed",
       });
 
-      expect(await reservationRepository.findActiveByCustomerInWindow(customer.id, SLOT)).toBeNull();
+      expect(
+        await reservationRepository.findActiveByCustomerInWindow(customer.id, SLOT)
+      ).toBeNull();
     });
 
     it("ignores other customers' reservations", async () => {
       const otherCustomer = await seedCustomer();
       await seedReservation({ restaurantId: restaurant.id, customerId: otherCustomer.id });
 
-      expect(await reservationRepository.findActiveByCustomerInWindow(customer.id, SLOT)).toBeNull();
+      expect(
+        await reservationRepository.findActiveByCustomerInWindow(customer.id, SLOT)
+      ).toBeNull();
     });
 
     // JSDoc: excludeId lets a reschedule skip the reservation being moved.
     it("skips the excluded reservation but still finds another conflict", async () => {
-      const moving = await seedReservation({ restaurantId: restaurant.id, customerId: customer.id });
+      const moving = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
 
       expect(
-        await reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, HOUR_MS), undefined, moving.id)
+        await reservationRepository.findActiveByCustomerInWindow(
+          customer.id,
+          at(SLOT, HOUR_MS),
+          undefined,
+          moving.id
+        )
       ).toBeNull();
 
       const other = await seedReservation({
@@ -689,7 +835,11 @@ describe("reservationRepository integration tests", () => {
     it("reads through the passed transaction", async () => {
       const found = await inRolledBackTx(async (tx) => {
         await tx.reservation.create({ data: reservationInput() });
-        return reservationRepository.findActiveByCustomerInWindow(customer.id, at(SLOT, HOUR_MS), tx);
+        return reservationRepository.findActiveByCustomerInWindow(
+          customer.id,
+          at(SLOT, HOUR_MS),
+          tx
+        );
       });
 
       expect(found).not.toBeNull();

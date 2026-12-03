@@ -388,7 +388,9 @@ describe("PUT /api/reservations/:id — update reservation", () => {
   afterAll(async () => {
     await testPrisma.reservation.deleteMany({ where: { restaurantId } });
     await testPrisma.restaurant.delete({ where: { id: restaurantId } });
-    await testPrisma.user.deleteMany({ where: { id: { in: [customer.id, customer2.id, owner.id] } } });
+    await testPrisma.user.deleteMany({
+      where: { id: { in: [customer.id, customer2.id, owner.id] } },
+    });
   });
 
   afterEach(async () => {
@@ -396,7 +398,10 @@ describe("PUT /api/reservations/:id — update reservation", () => {
   });
 
   it("responds 200 and updates scheduledAt for an active reservation", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId,
+      customerId: customer.id,
+    });
     const newTime = new Date(Date.now() + 6 * 60 * 60 * 1000); // 6h from now
     const token = makeJwt(customer.id, "customer");
 
@@ -410,7 +415,10 @@ describe("PUT /api/reservations/:id — update reservation", () => {
   });
 
   it("responds 400 when the request body is empty (Zod refine: at least one field required)", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId,
+      customerId: customer.id,
+    });
     const token = makeJwt(customer.id, "customer");
 
     const res = await request(app)
@@ -439,7 +447,10 @@ describe("PUT /api/reservations/:id — update reservation", () => {
   });
 
   it("responds 403 when a customer tries to update another customer's reservation", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId,
+      customerId: customer.id,
+    });
     const token2 = makeJwt(customer2.id, "customer");
     const newTime = new Date(Date.now() + 6 * 60 * 60 * 1000);
 
@@ -452,7 +463,10 @@ describe("PUT /api/reservations/:id — update reservation", () => {
   });
 
   it("responds 403 when an owner token is used on a customer-only route", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId,
+      customerId: customer.id,
+    });
     const ownerToken = makeJwt(owner.id, "owner");
     const newTime = new Date(Date.now() + 6 * 60 * 60 * 1000);
 
@@ -465,7 +479,10 @@ describe("PUT /api/reservations/:id — update reservation", () => {
   });
 
   it("responds 401 when no cookie is sent", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId,
+      customerId: customer.id,
+    });
     const newTime = new Date(Date.now() + 6 * 60 * 60 * 1000);
 
     const res = await request(app)
@@ -513,7 +530,9 @@ describe("DELETE /api/reservations/:id — auth guards and cross-user protection
   afterAll(async () => {
     await testPrisma.reservation.deleteMany({ where: { restaurantId } });
     await testPrisma.restaurant.delete({ where: { id: restaurantId } });
-    await testPrisma.user.deleteMany({ where: { id: { in: [customer.id, customer2.id, owner.id] } } });
+    await testPrisma.user.deleteMany({
+      where: { id: { in: [customer.id, customer2.id, owner.id] } },
+    });
   });
 
   afterEach(async () => {
@@ -521,7 +540,10 @@ describe("DELETE /api/reservations/:id — auth guards and cross-user protection
   });
 
   it("responds 401 when no cookie is sent", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId,
+      customerId: customer.id,
+    });
 
     const res = await request(app).delete(`/api/reservations/${reservation.id}`);
 
@@ -529,7 +551,10 @@ describe("DELETE /api/reservations/:id — auth guards and cross-user protection
   });
 
   it("responds 403 when an owner token is used on a customer-only route", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId,
+      customerId: customer.id,
+    });
     const ownerToken = makeJwt(owner.id, "owner");
 
     const res = await request(app)
@@ -540,7 +565,10 @@ describe("DELETE /api/reservations/:id — auth guards and cross-user protection
   });
 
   it("responds 403 when a customer tries to cancel another customer's reservation", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId,
+      customerId: customer.id,
+    });
     const token2 = makeJwt(customer2.id, "customer");
 
     const res = await request(app)
@@ -611,8 +639,12 @@ describe("POST /api/reservations/:id/resolve", () => {
     await testPrisma.reservation.deleteMany({
       where: { restaurantId: { in: [restaurant1Id, restaurant2Id] } },
     });
-    await testPrisma.restaurant.deleteMany({ where: { id: { in: [restaurant1Id, restaurant2Id] } } });
-    await testPrisma.user.deleteMany({ where: { id: { in: [customer.id, owner1.id, owner2.id] } } });
+    await testPrisma.restaurant.deleteMany({
+      where: { id: { in: [restaurant1Id, restaurant2Id] } },
+    });
+    await testPrisma.user.deleteMany({
+      where: { id: { in: [customer.id, owner1.id, owner2.id] } },
+    });
   });
 
   afterEach(async () => {
@@ -622,7 +654,10 @@ describe("POST /api/reservations/:id/resolve", () => {
   });
 
   it("responds 200 and marks the reservation as completed", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId: restaurant1Id, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId: restaurant1Id,
+      customerId: customer.id,
+    });
     const token = makeJwt(owner1.id, "owner");
 
     const res = await request(app)
@@ -635,7 +670,10 @@ describe("POST /api/reservations/:id/resolve", () => {
   });
 
   it("responds 200 and marks the reservation as no-show", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId: restaurant1Id, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId: restaurant1Id,
+      customerId: customer.id,
+    });
     const token = makeJwt(owner1.id, "owner");
 
     const res = await request(app)
@@ -665,7 +703,10 @@ describe("POST /api/reservations/:id/resolve", () => {
   });
 
   it("responds 401 when no cookie is sent", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId: restaurant1Id, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId: restaurant1Id,
+      customerId: customer.id,
+    });
 
     const res = await request(app)
       .post(`/api/reservations/${reservation.id}/resolve`)
@@ -675,7 +716,10 @@ describe("POST /api/reservations/:id/resolve", () => {
   });
 
   it("responds 403 when a customer token is used on an owner-only route", async () => {
-    const reservation = await testSeeds.createReservation({ restaurantId: restaurant1Id, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId: restaurant1Id,
+      customerId: customer.id,
+    });
     const token = makeJwt(customer.id, "customer");
 
     const res = await request(app)
@@ -688,7 +732,10 @@ describe("POST /api/reservations/:id/resolve", () => {
 
   it("responds 403 when an owner tries to resolve a reservation at another owner's restaurant", async () => {
     // reservation at restaurant1 (owned by owner1) — owner2 must be rejected
-    const reservation = await testSeeds.createReservation({ restaurantId: restaurant1Id, customerId: customer.id });
+    const reservation = await testSeeds.createReservation({
+      restaurantId: restaurant1Id,
+      customerId: customer.id,
+    });
     const owner2Token = makeJwt(owner2.id, "owner");
 
     const res = await request(app)
@@ -769,7 +816,9 @@ describe("GET list routes — cursor pagination, view, search", () => {
       scheduledAt: Date,
       status: "active" | "canceled" | "completed" | "no_show"
     ): Promise<void> => {
-      r[name] = (await testSeeds.createReservation({ restaurantId, customerId, scheduledAt, status })).id;
+      r[name] = (
+        await testSeeds.createReservation({ restaurantId, customerId, scheduledAt, status })
+      ).id;
     };
     // johnActiveA and johnActiveB share a scheduledAt — the id tiebreak decides their order
     await seed("johnActiveA", john.id, new Date(BASE.getTime() + DAY_MS), "active");
@@ -856,7 +905,11 @@ describe("GET list routes — cursor pagination, view, search", () => {
 
       expect(res.status).toBe(HTTP_STATUS.OK);
       const body = res.body as ListBody;
-      expect(body.data.map((row) => row.id)).toEqual([r.maryNoShow, r.johnCanceled, r.maryCompleted]);
+      expect(body.data.map((row) => row.id)).toEqual([
+        r.maryNoShow,
+        r.johnCanceled,
+        r.maryCompleted,
+      ]);
       expect(body.data.every((row) => row.status !== "active")).toBe(true);
       expect(body.meta.total).toBe(3);
     });
@@ -872,7 +925,10 @@ describe("GET list routes — cursor pagination, view, search", () => {
     });
 
     it("search combines with view — total reflects both", async () => {
-      const res = await getList("owner-reservations", ownerToken, { view: "upcoming", search: "SMITH" });
+      const res = await getList("owner-reservations", ownerToken, {
+        view: "upcoming",
+        search: "SMITH",
+      });
 
       const body = res.body as ListBody;
       expect(body.data.map((row) => row.id)).toEqual(johnTiesAsc());
@@ -883,7 +939,10 @@ describe("GET list routes — cursor pagination, view, search", () => {
       const first = await getList("owner-reservations", ownerToken, { view: "upcoming", limit: 1 });
       const upcomingCursor = (first.body as ListBody).meta.nextCursor as string;
 
-      const res = await getList("owner-reservations", ownerToken, { view: "history", cursor: upcomingCursor });
+      const res = await getList("owner-reservations", ownerToken, {
+        view: "history",
+        cursor: upcomingCursor,
+      });
 
       expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
       expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);

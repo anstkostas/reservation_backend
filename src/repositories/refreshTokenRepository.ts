@@ -29,7 +29,9 @@ export const refreshTokenRepository = {
    * @param {string} rawToken - The plaintext refresh token
    * @returns {Promise<{ id: string; userId: string; familyId: string; expiresAt: Date } | null>}
    */
-  async findByRawToken(rawToken: string): Promise<{ id: string; userId: string; familyId: string; expiresAt: Date } | null> {
+  async findByRawToken(
+    rawToken: string
+  ): Promise<{ id: string; userId: string; familyId: string; expiresAt: Date } | null> {
     const all = await prisma.refreshToken.findMany({
       select: { id: true, tokenHash: true, userId: true, familyId: true, expiresAt: true },
     });
@@ -37,7 +39,12 @@ export const refreshTokenRepository = {
     for (const record of all) {
       const matches = await bcrypt.compare(rawToken, record.tokenHash);
       if (matches) {
-        return { id: record.id, userId: record.userId, familyId: record.familyId, expiresAt: record.expiresAt };
+        return {
+          id: record.id,
+          userId: record.userId,
+          familyId: record.familyId,
+          expiresAt: record.expiresAt,
+        };
       }
     }
     return null;

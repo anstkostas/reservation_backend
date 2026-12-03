@@ -58,13 +58,22 @@ export const userService = {
 
       if (role === Role.owner) {
         if (!restaurantId) {
-          throw new ValidationError("Restaurant is required for owner role", [], ERROR_CODES.USER_OWNER_RESTAURANT_REQUIRED);
+          throw new ValidationError(
+            "Restaurant is required for owner role",
+            [],
+            ERROR_CODES.USER_OWNER_RESTAURANT_REQUIRED
+          );
         }
 
         const restaurant = await restaurantRepository.findById(restaurantId, tx);
-        if (!restaurant) throw new NotFoundError("Restaurant not found", ERROR_CODES.RESTAURANT_NOT_FOUND);
+        if (!restaurant)
+          throw new NotFoundError("Restaurant not found", ERROR_CODES.RESTAURANT_NOT_FOUND);
         if (restaurant.ownerId) {
-          throw new ValidationError("Restaurant already has an owner", [], ERROR_CODES.RESTAURANT_ALREADY_OWNED);
+          throw new ValidationError(
+            "Restaurant already has an owner",
+            [],
+            ERROR_CODES.RESTAURANT_ALREADY_OWNED
+          );
         }
 
         // The check above is not enough on its own: a concurrent signup can claim the restaurant
@@ -72,7 +81,11 @@ export const userService = {
         // false result means we lost that race — throwing rolls back the user created above.
         const assigned = await restaurantRepository.assignOwner(restaurantId, newUser.id, tx);
         if (!assigned) {
-          throw new ValidationError("Restaurant already has an owner", [], ERROR_CODES.RESTAURANT_ALREADY_OWNED);
+          throw new ValidationError(
+            "Restaurant already has an owner",
+            [],
+            ERROR_CODES.RESTAURANT_ALREADY_OWNED
+          );
         }
       }
 

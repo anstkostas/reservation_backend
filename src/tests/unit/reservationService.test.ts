@@ -114,8 +114,8 @@ describe("reservationService", () => {
     vi.clearAllMocks();
     // Interactive-transaction mock: run the callback immediately with the mocked prisma as `tx`.
     // Repositories are already individually mocked, so the tx argument is inert.
-    vi.mocked(prisma.$transaction as unknown as InteractiveTxFn).mockImplementation(
-      async (fn) => fn(prisma),
+    vi.mocked(prisma.$transaction as unknown as InteractiveTxFn).mockImplementation(async (fn) =>
+      fn(prisma)
     );
   });
 
@@ -166,7 +166,7 @@ describe("reservationService", () => {
       // Oracle: DOMAIN.md — a customer cannot have two active reservations within 4 hours.
       vi.mocked(restaurantRepository.findById).mockResolvedValue(mockRestaurant);
       vi.mocked(reservationRepository.findActiveByCustomerInWindow).mockResolvedValue(
-        mockActiveReservation,
+        mockActiveReservation
       );
 
       const thrown = await reservationService
@@ -176,7 +176,7 @@ describe("reservationService", () => {
       expect(thrown).toBeInstanceOf(ValidationError);
       // Message distinguishes this branch from the capacity branch (same error type).
       expect((thrown as ValidationError).message).toBe(
-        "You already have a reservation within 4 hours of this time",
+        "You already have a reservation within 4 hours of this time"
       );
       // Own code (not RESERVATION_TIME_INVALID) so clients can name the 4-hour rule.
       expect((thrown as ValidationError).code).toBe(ERROR_CODES.RESERVATION_TIME_CONFLICT);
@@ -194,7 +194,7 @@ describe("reservationService", () => {
 
       expect(thrown).toBeInstanceOf(ValidationError);
       expect((thrown as ValidationError).message).toBe(
-        "Restaurant is fully booked for this time slot",
+        "Restaurant is fully booked for this time slot"
       );
       expect(reservationRepository.create).not.toHaveBeenCalled();
     });
@@ -214,7 +214,7 @@ describe("reservationService", () => {
       const result = await reservationService.createReservation(
         restaurantId,
         bigParty,
-        mockCustomer,
+        mockCustomer
       );
 
       expect(reservationRepository.create).toHaveBeenCalledWith(
@@ -224,7 +224,7 @@ describe("reservationService", () => {
           restaurant: { connect: { id: restaurantId } },
           customer: { connect: { id: customerId } },
         }),
-        expect.anything(),
+        expect.anything()
       );
       expect(result.status).toBe("active");
       expect(result.people).toBe(8);
@@ -316,7 +316,7 @@ describe("reservationService", () => {
       // Oracle: DOMAIN.md 4-hour per-customer buffer (applied to the new time, excluding self).
       vi.mocked(reservationRepository.findById).mockResolvedValue(mockActiveReservation);
       vi.mocked(reservationRepository.findActiveByCustomerInWindow).mockResolvedValue(
-        mockActiveReservation,
+        mockActiveReservation
       );
 
       const thrown = await reservationService
@@ -325,7 +325,7 @@ describe("reservationService", () => {
 
       expect(thrown).toBeInstanceOf(ValidationError);
       expect((thrown as ValidationError).message).toBe(
-        "You already have a reservation within 4 hours of this time",
+        "You already have a reservation within 4 hours of this time"
       );
       expect((thrown as ValidationError).code).toBe(ERROR_CODES.RESERVATION_TIME_CONFLICT);
     });
@@ -358,7 +358,7 @@ describe("reservationService", () => {
 
       expect(thrown).toBeInstanceOf(ValidationError);
       expect((thrown as ValidationError).message).toBe(
-        "Restaurant is fully booked for the new time slot",
+        "Restaurant is fully booked for the new time slot"
       );
     });
 
@@ -377,7 +377,7 @@ describe("reservationService", () => {
       const result = await reservationService.updateReservation(
         reservationId,
         { scheduledAt: slotA, people: 6 },
-        mockCustomer,
+        mockCustomer
       );
 
       expect(result.id).toBe(reservationId);
@@ -397,13 +397,13 @@ describe("reservationService", () => {
       const result = await reservationService.updateReservation(
         reservationId,
         { scheduledAt: slotB },
-        mockCustomer,
+        mockCustomer
       );
 
       expect(reservationRepository.update).toHaveBeenCalledWith(
         reservationId,
         expect.objectContaining({ scheduledAt: slotB }),
-        expect.anything(),
+        expect.anything()
       );
       expect(result.scheduledAt).toEqual(slotB);
     });
@@ -462,7 +462,7 @@ describe("reservationService", () => {
       expect(reservationRepository.update).toHaveBeenCalledWith(
         reservationId,
         { status: RESERVATION_STATUS.CANCELED },
-        expect.anything(),
+        expect.anything()
       );
       expect(result.status).toBe("canceled");
     });
@@ -543,13 +543,13 @@ describe("reservationService", () => {
       const result = await reservationService.resolveReservation(
         reservationId,
         "no-show",
-        mockOwner,
+        mockOwner
       );
 
       expect(reservationRepository.update).toHaveBeenCalledWith(
         reservationId,
         { status: RESERVATION_STATUS.NO_SHOW },
-        expect.anything(),
+        expect.anything()
       );
       expect(result.status).toBe("no-show");
     });
@@ -566,13 +566,13 @@ describe("reservationService", () => {
       const result = await reservationService.resolveReservation(
         reservationId,
         "completed",
-        mockOwner,
+        mockOwner
       );
 
       expect(reservationRepository.update).toHaveBeenCalledWith(
         reservationId,
         { status: RESERVATION_STATUS.COMPLETED },
-        expect.anything(),
+        expect.anything()
       );
       expect(result.status).toBe("completed");
     });
@@ -748,7 +748,10 @@ describe("reservationService", () => {
       vi.mocked(reservationRepository.findPage).mockResolvedValue([mockActiveReservation]);
       vi.mocked(reservationRepository.countMatching).mockResolvedValue(1);
 
-      const page = await reservationService.listCustomerReservations(mockCustomer, defaultListQuery);
+      const page = await reservationService.listCustomerReservations(
+        mockCustomer,
+        defaultListQuery
+      );
 
       expect(page.items).toHaveLength(1);
       expect(page.items[0].customerId).toBe(customerId);

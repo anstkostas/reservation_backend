@@ -80,8 +80,8 @@ const mockRestaurantWithTranslations = {
 describe("restaurantService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(prisma.$transaction as unknown as InteractiveTxFn).mockImplementation(
-      async (fn) => fn(prisma),
+    vi.mocked(prisma.$transaction as unknown as InteractiveTxFn).mockImplementation(async (fn) =>
+      fn(prisma)
     );
   });
 
@@ -149,16 +149,14 @@ describe("restaurantService", () => {
     it("throws NotFoundError when the owner has no restaurant", async () => {
       vi.mocked(restaurantRepository.findByOwnerIdWithTranslations).mockResolvedValue(null);
 
-      const thrown = await restaurantService
-        .getOwnRestaurant(mockOwner)
-        .catch((e: unknown) => e);
+      const thrown = await restaurantService.getOwnRestaurant(mockOwner).catch((e: unknown) => e);
 
       expect(thrown).toBeInstanceOf(NotFoundError);
     });
 
     it("returns the private DTO when owner has a restaurant", async () => {
       vi.mocked(restaurantRepository.findByOwnerIdWithTranslations).mockResolvedValue(
-        mockRestaurantWithTranslations,
+        mockRestaurantWithTranslations
       );
 
       const result = await restaurantService.getOwnRestaurant(mockOwner);
@@ -193,7 +191,7 @@ describe("restaurantService", () => {
     it("calls repository.update with scalar data for a name-only payload", async () => {
       vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
       vi.mocked(restaurantRepository.findByOwnerIdWithTranslations).mockResolvedValue(
-        mockRestaurantWithTranslations,
+        mockRestaurantWithTranslations
       );
 
       await restaurantService.updateOwnRestaurant(mockOwner, { name: "Renamed Bistro" });
@@ -201,7 +199,7 @@ describe("restaurantService", () => {
       expect(restaurantRepository.update).toHaveBeenCalledWith(
         restaurantId,
         { name: "Renamed Bistro" },
-        expect.anything(),
+        expect.anything()
       );
       expect(restaurantRepository.upsertTranslation).not.toHaveBeenCalled();
     });
@@ -209,7 +207,7 @@ describe("restaurantService", () => {
     it("calls upsertTranslation but NOT update for an EL-only description payload", async () => {
       vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
       vi.mocked(restaurantRepository.findByOwnerIdWithTranslations).mockResolvedValue(
-        mockRestaurantWithTranslations,
+        mockRestaurantWithTranslations
       );
 
       await restaurantService.updateOwnRestaurant(mockOwner, {
@@ -220,7 +218,7 @@ describe("restaurantService", () => {
         restaurantId,
         "el",
         "Γεια",
-        expect.anything(),
+        expect.anything()
       );
       expect(restaurantRepository.update).not.toHaveBeenCalled();
     });
@@ -228,7 +226,7 @@ describe("restaurantService", () => {
     it("calls both update and upsertTranslation when description has both en and el", async () => {
       vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
       vi.mocked(restaurantRepository.findByOwnerIdWithTranslations).mockResolvedValue(
-        mockRestaurantWithTranslations,
+        mockRestaurantWithTranslations
       );
 
       await restaurantService.updateOwnRestaurant(mockOwner, {
@@ -238,13 +236,13 @@ describe("restaurantService", () => {
       expect(restaurantRepository.update).toHaveBeenCalledWith(
         restaurantId,
         { description: "New EN" },
-        expect.anything(),
+        expect.anything()
       );
       expect(restaurantRepository.upsertTranslation).toHaveBeenCalledWith(
         restaurantId,
         "el",
         "Νέο EL",
-        expect.anything(),
+        expect.anything()
       );
     });
   });

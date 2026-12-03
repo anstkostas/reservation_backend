@@ -69,9 +69,7 @@ describe("globalErrorHandler", () => {
     const res = mockRes();
     globalErrorHandler(err, {} as Request, res, vi.fn() as unknown as NextFunction);
 
-    expect(res.json).toHaveBeenCalledWith(
-      expect.objectContaining({ details })
-    );
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ details }));
   });
 
   it("maps ForbiddenError to 403 and its message", () => {
@@ -130,10 +128,10 @@ describe("globalErrorHandler", () => {
   it("maps a PrismaClientKnownRequestError with a native code to 503", () => {
     // Native codes (e.g. ECONNREFUSED) indicate DB unreachable during a request.
     // HTTP_STATUS has no 503 constant — raw number used intentionally.
-    const prismaErr = new Prisma.PrismaClientKnownRequestError(
-      "Connection refused",
-      { code: "ECONNREFUSED", clientVersion: "7.0.0" }
-    );
+    const prismaErr = new Prisma.PrismaClientKnownRequestError("Connection refused", {
+      code: "ECONNREFUSED",
+      clientVersion: "7.0.0",
+    });
     const res = mockRes();
     globalErrorHandler(prismaErr, {} as Request, res, vi.fn() as unknown as NextFunction);
 
@@ -184,10 +182,11 @@ describe("globalErrorHandler", () => {
 
 describe("ValidationError.fromPrisma", () => {
   it("maps P2002 with a target field to '{field} already in use' + RESOURCE_CONFLICT code", () => {
-    const err = new Prisma.PrismaClientKnownRequestError(
-      "Unique constraint failed",
-      { code: "P2002", clientVersion: "7.0.0", meta: { target: ["email"] } }
-    );
+    const err = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+      code: "P2002",
+      clientVersion: "7.0.0",
+      meta: { target: ["email"] },
+    });
     const result = ValidationError.fromPrisma(err);
 
     expect(result.message).toBe("email already in use");
@@ -196,10 +195,10 @@ describe("ValidationError.fromPrisma", () => {
   });
 
   it("falls back to a generic message + INTERNAL_ERROR code for non-P2002 codes", () => {
-    const err = new Prisma.PrismaClientKnownRequestError(
-      "Foreign key constraint failed",
-      { code: "P2003", clientVersion: "7.0.0" }
-    );
+    const err = new Prisma.PrismaClientKnownRequestError("Foreign key constraint failed", {
+      code: "P2003",
+      clientVersion: "7.0.0",
+    });
     const result = ValidationError.fromPrisma(err);
 
     expect(result.message).toBe("An unexpected error occurred.");

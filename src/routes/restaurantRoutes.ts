@@ -139,7 +139,7 @@ router.put(
   requireAuth,
   requireRole(Role.owner),
   validate(updateRestaurantSchema),
-  restaurantController.updateOwnRestaurant,
+  restaurantController.updateOwnRestaurant
 );
 
 /**

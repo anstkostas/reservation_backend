@@ -92,15 +92,13 @@ describe("POST /api/auth/signup", () => {
   });
 
   it("responds 201 and sets the auth cookie for a new user", async () => {
-    const res = await request(app)
-      .post("/api/auth/signup")
-      .send({
-        email: SIGNUP_EMAIL,
-        password: "Signup123!A",
-        firstname: "Auth",
-        lastname: "Test",
-        role: "customer",
-      });
+    const res = await request(app).post("/api/auth/signup").send({
+      email: SIGNUP_EMAIL,
+      password: "Signup123!A",
+      firstname: "Auth",
+      lastname: "Test",
+      role: "customer",
+    });
 
     expect(res.status).toBe(HTTP_STATUS.CREATED);
     const cookies = res.headers["set-cookie"] as unknown as string[] | undefined;
@@ -111,15 +109,13 @@ describe("POST /api/auth/signup", () => {
     // Seed the conflicting user directly — bypasses signup validation intentionally
     await testSeeds.createUser({ email: SIGNUP_EMAIL });
 
-    const res = await request(app)
-      .post("/api/auth/signup")
-      .send({
-        email: SIGNUP_EMAIL,
-        password: "Signup123!A",
-        firstname: "Auth",
-        lastname: "Test",
-        role: "customer",
-      });
+    const res = await request(app).post("/api/auth/signup").send({
+      email: SIGNUP_EMAIL,
+      password: "Signup123!A",
+      firstname: "Auth",
+      lastname: "Test",
+      role: "customer",
+    });
 
     expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
   });
@@ -271,9 +267,7 @@ describe("POST /api/auth/login — schema validation", () => {
   });
 
   it("responds 400 when password is missing", async () => {
-    const res = await request(app)
-      .post("/api/auth/login")
-      .send({ email: "user@example.com" });
+    const res = await request(app).post("/api/auth/login").send({ email: "user@example.com" });
 
     expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(res.body.success).toBe(false);
@@ -316,24 +310,20 @@ describe("GET /api/auth/me — authenticated", () => {
 
 describe("POST /api/auth/signup — schema validation", () => {
   it("responds 400 when password does not meet complexity requirements", async () => {
-    const res = await request(app)
-      .post("/api/auth/signup")
-      .send({
-        email: "newuser@example.com",
-        password: "weak",
-        firstname: "Test",
-        lastname: "User",
-        role: "customer",
-      });
+    const res = await request(app).post("/api/auth/signup").send({
+      email: "newuser@example.com",
+      password: "weak",
+      firstname: "Test",
+      lastname: "User",
+      role: "customer",
+    });
 
     expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(res.body.success).toBe(false);
   });
 
   it("responds 400 when required fields are missing", async () => {
-    const res = await request(app)
-      .post("/api/auth/signup")
-      .send({ email: "newuser@example.com" });
+    const res = await request(app).post("/api/auth/signup").send({ email: "newuser@example.com" });
 
     expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(res.body.success).toBe(false);
@@ -369,9 +359,7 @@ describe("POST /api/auth/refresh", () => {
     // Extract "name=value" portion — strip the trailing cookie attributes
     const refreshPair = rawRefreshCookie?.split(";")[0] ?? "";
 
-    const res = await request(app)
-      .post("/api/auth/refresh")
-      .set("Cookie", refreshPair);
+    const res = await request(app).post("/api/auth/refresh").set("Cookie", refreshPair);
 
     expect(res.status).toBe(HTTP_STATUS.OK);
     const cookies = res.headers["set-cookie"] as unknown as string[];
@@ -431,31 +419,27 @@ describe("POST /api/auth/signup — owner validation", () => {
   });
 
   it("responds 404 when signing up as owner with a non-existent restaurantId", async () => {
-    const res = await request(app)
-      .post("/api/auth/signup")
-      .send({
-        email: OWNER_SIGNUP_EMAIL,
-        password: "Signup123!A",
-        firstname: "Owner",
-        lastname: "Test",
-        role: "owner",
-        restaurantId: "00000000-0000-0000-0000-000000000000",
-      });
+    const res = await request(app).post("/api/auth/signup").send({
+      email: OWNER_SIGNUP_EMAIL,
+      password: "Signup123!A",
+      firstname: "Owner",
+      lastname: "Test",
+      role: "owner",
+      restaurantId: "00000000-0000-0000-0000-000000000000",
+    });
 
     expect(res.status).toBe(HTTP_STATUS.NOT_FOUND);
   });
 
   it("responds 400 when signing up as owner claiming an already-owned restaurant", async () => {
-    const res = await request(app)
-      .post("/api/auth/signup")
-      .send({
-        email: OWNER_SIGNUP_EMAIL,
-        password: "Signup123!A",
-        firstname: "Owner",
-        lastname: "Test",
-        role: "owner",
-        restaurantId: ownedRestaurantId,
-      });
+    const res = await request(app).post("/api/auth/signup").send({
+      email: OWNER_SIGNUP_EMAIL,
+      password: "Signup123!A",
+      firstname: "Owner",
+      lastname: "Test",
+      role: "owner",
+      restaurantId: ownedRestaurantId,
+    });
 
     expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(res.body.message).toBe("Restaurant already has an owner");

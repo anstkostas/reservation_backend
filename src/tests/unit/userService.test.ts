@@ -92,8 +92,8 @@ describe("userService", () => {
     vi.clearAllMocks();
     // Default: invoke the callback with the mocked prisma as the transaction client.
     // Repository mocks ignore the tx arg, so any test that reaches $transaction works.
-    vi.mocked(prisma.$transaction as unknown as InteractiveTxFn).mockImplementation(
-      async (fn) => fn(prisma)
+    vi.mocked(prisma.$transaction as unknown as InteractiveTxFn).mockImplementation(async (fn) =>
+      fn(prisma)
     );
   });
 

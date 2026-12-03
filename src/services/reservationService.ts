@@ -112,14 +112,18 @@ export const reservationService = {
     customer: UserOutput
   ): Promise<ReservationOutput> {
     if (customer.role !== Role.customer)
-      throw new ForbiddenError("Only customers can make reservations", ERROR_CODES.RESERVATION_CUSTOMER_ONLY);
+      throw new ForbiddenError(
+        "Only customers can make reservations",
+        ERROR_CODES.RESERVATION_CUSTOMER_ONLY
+      );
 
     // Validate before entering the transaction — pure check, no DB access needed
     validateReservationDateTime(data.scheduledAt);
 
     return prisma.$transaction(async (tx) => {
       const restaurant = await restaurantRepository.findById(restaurantId, tx);
-      if (!restaurant) throw new NotFoundError("Restaurant not found", ERROR_CODES.RESTAURANT_NOT_FOUND);
+      if (!restaurant)
+        throw new NotFoundError("Restaurant not found", ERROR_CODES.RESTAURANT_NOT_FOUND);
 
       // Per-customer 4-hour conflict check — runs inside the transaction to avoid stale reads
       const conflictingReservation = await reservationRepository.findActiveByCustomerInWindow(
@@ -144,7 +148,11 @@ export const reservationService = {
       );
 
       if (reservedTables >= restaurant.capacity) {
-        throw new ValidationError("Restaurant is fully booked for this time slot", [], ERROR_CODES.RESERVATION_SLOT_FULL);
+        throw new ValidationError(
+          "Restaurant is fully booked for this time slot",
+          [],
+          ERROR_CODES.RESERVATION_SLOT_FULL
+        );
       }
 
       const createInput: Prisma.ReservationCreateInput = {
@@ -189,18 +197,29 @@ export const reservationService = {
     customer: UserOutput
   ): Promise<ReservationOutput> {
     if (customer.role !== Role.customer)
-      throw new ForbiddenError("Only customers can update reservations", ERROR_CODES.RESERVATION_CUSTOMER_ONLY);
+      throw new ForbiddenError(
+        "Only customers can update reservations",
+        ERROR_CODES.RESERVATION_CUSTOMER_ONLY
+      );
 
     return prisma.$transaction(async (tx) => {
       const existing = await reservationRepository.findById(id, tx);
-      if (!existing) throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
+      if (!existing)
+        throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
 
       if (existing.customerId !== customer.id) {
-        throw new ForbiddenError("Not allowed to modify another person's reservation", ERROR_CODES.RESERVATION_NOT_OWNER);
+        throw new ForbiddenError(
+          "Not allowed to modify another person's reservation",
+          ERROR_CODES.RESERVATION_NOT_OWNER
+        );
       }
 
       if (existing.status !== RESERVATION_STATUS.ACTIVE) {
-        throw new ValidationError("Only active reservations can be modified", [], ERROR_CODES.RESERVATION_NOT_ACTIVE);
+        throw new ValidationError(
+          "Only active reservations can be modified",
+          [],
+          ERROR_CODES.RESERVATION_NOT_ACTIVE
+        );
       }
 
       const newScheduledAt = data.scheduledAt ?? existing.scheduledAt;
@@ -226,7 +245,8 @@ export const reservationService = {
         }
 
         const restaurant = await restaurantRepository.findById(existing.restaurantId, tx);
-        if (!restaurant) throw new NotFoundError("Restaurant not found", ERROR_CODES.RESTAURANT_NOT_FOUND);
+        if (!restaurant)
+          throw new NotFoundError("Restaurant not found", ERROR_CODES.RESTAURANT_NOT_FOUND);
 
         const reservedTables = await reservationRepository.countActiveBySlot(
           existing.restaurantId,
@@ -240,7 +260,11 @@ export const reservationService = {
         const effectiveReserved = isSameSlot ? reservedTables - 1 : reservedTables;
 
         if (effectiveReserved >= restaurant.capacity) {
-          throw new ValidationError("Restaurant is fully booked for the new time slot", [], ERROR_CODES.RESERVATION_SLOT_FULL);
+          throw new ValidationError(
+            "Restaurant is fully booked for the new time slot",
+            [],
+            ERROR_CODES.RESERVATION_SLOT_FULL
+          );
         }
       }
 
@@ -249,7 +273,8 @@ export const reservationService = {
       if (data.people !== undefined) updatePayload.people = data.people;
 
       const updated = await reservationRepository.update(id, updatePayload, tx);
-      if (!updated) throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
+      if (!updated)
+        throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
       return reservationOutputDTO(updated);
     });
   },
@@ -267,14 +292,22 @@ export const reservationService = {
   async cancelReservation(id: string, customer: UserOutput): Promise<ReservationOutput> {
     return prisma.$transaction(async (tx) => {
       const reservation = await reservationRepository.findById(id, tx);
-      if (!reservation) throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
+      if (!reservation)
+        throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
 
       if (reservation.customerId !== customer.id) {
-        throw new ForbiddenError("Cannot cancel another customer's reservation", ERROR_CODES.RESERVATION_NOT_OWNER);
+        throw new ForbiddenError(
+          "Cannot cancel another customer's reservation",
+          ERROR_CODES.RESERVATION_NOT_OWNER
+        );
       }
 
       if (reservation.status !== RESERVATION_STATUS.ACTIVE) {
-        throw new ValidationError("Only active reservations can be canceled", [], ERROR_CODES.RESERVATION_NOT_ACTIVE);
+        throw new ValidationError(
+          "Only active reservations can be canceled",
+          [],
+          ERROR_CODES.RESERVATION_NOT_ACTIVE
+        );
       }
 
       // Soft cancel — sets status to "canceled" instead of deleting the row
@@ -285,7 +318,8 @@ export const reservationService = {
         },
         tx
       );
-      if (!updated) throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
+      if (!updated)
+        throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
       return reservationOutputDTO(updated);
     });
   },
@@ -307,22 +341,38 @@ export const reservationService = {
     user: UserOutput
   ): Promise<ReservationOutput> {
     if (user.role !== Role.owner) {
-      throw new ForbiddenError("Only owners can mark a reservation as completed or no-show", ERROR_CODES.RESERVATION_OWNER_ONLY);
+      throw new ForbiddenError(
+        "Only owners can mark a reservation as completed or no-show",
+        ERROR_CODES.RESERVATION_OWNER_ONLY
+      );
     }
 
     return prisma.$transaction(async (tx) => {
       const restaurant = await restaurantRepository.findByOwnerId(user.id, tx);
-      if (!restaurant) throw new ValidationError("Owner has no assigned restaurant", [], ERROR_CODES.RESERVATION_OWNER_NO_RESTAURANT);
+      if (!restaurant)
+        throw new ValidationError(
+          "Owner has no assigned restaurant",
+          [],
+          ERROR_CODES.RESERVATION_OWNER_NO_RESTAURANT
+        );
 
       const reservation = await reservationRepository.findById(id, tx);
-      if (!reservation) throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
+      if (!reservation)
+        throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
 
       if (reservation.restaurantId !== restaurant.id) {
-        throw new ForbiddenError("Cannot resolve reservation for another restaurant", ERROR_CODES.RESERVATION_WRONG_RESTAURANT);
+        throw new ForbiddenError(
+          "Cannot resolve reservation for another restaurant",
+          ERROR_CODES.RESERVATION_WRONG_RESTAURANT
+        );
       }
 
       if (reservation.status !== RESERVATION_STATUS.ACTIVE) {
-        throw new ValidationError("Only active reservations can be resolved", [], ERROR_CODES.RESERVATION_NOT_ACTIVE);
+        throw new ValidationError(
+          "Only active reservations can be resolved",
+          [],
+          ERROR_CODES.RESERVATION_NOT_ACTIVE
+        );
       }
 
       // Zod validates "no-show" (hyphen) but Prisma stores no_show (underscore) internally
@@ -330,7 +380,8 @@ export const reservationService = {
         status === "no-show" ? RESERVATION_STATUS.NO_SHOW : RESERVATION_STATUS.COMPLETED;
 
       const updated = await reservationRepository.update(id, { status: prismaStatus }, tx);
-      if (!updated) throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
+      if (!updated)
+        throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
       return reservationOutputDTO(updated);
     });
   },
@@ -349,11 +400,19 @@ export const reservationService = {
     query: ListOwnerReservationsQuery
   ): Promise<Paginated<ReservationOutput>> {
     if (user.role !== Role.owner) {
-      throw new ForbiddenError("Only owners can view active reservations", ERROR_CODES.RESERVATION_OWNER_ONLY);
+      throw new ForbiddenError(
+        "Only owners can view active reservations",
+        ERROR_CODES.RESERVATION_OWNER_ONLY
+      );
     }
 
     const restaurant = await restaurantRepository.findByOwnerId(user.id);
-    if (!restaurant) throw new ValidationError("Owner has no assigned restaurant", [], ERROR_CODES.RESERVATION_OWNER_NO_RESTAURANT);
+    if (!restaurant)
+      throw new ValidationError(
+        "Owner has no assigned restaurant",
+        [],
+        ERROR_CODES.RESERVATION_OWNER_NO_RESTAURANT
+      );
 
     return fetchReservationPage(
       {
@@ -378,7 +437,10 @@ export const reservationService = {
     query: ListCustomerReservationsQuery
   ): Promise<Paginated<ReservationOutput>> {
     if (customer.role !== Role.customer) {
-      throw new ForbiddenError("Only customers can view their reservations", ERROR_CODES.RESERVATION_CUSTOMER_ONLY);
+      throw new ForbiddenError(
+        "Only customers can view their reservations",
+        ERROR_CODES.RESERVATION_CUSTOMER_ONLY
+      );
     }
 
     return fetchReservationPage({ customerId: customer.id }, query);

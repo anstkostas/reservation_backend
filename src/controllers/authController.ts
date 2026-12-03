@@ -97,7 +97,9 @@ export const authController = {
     try {
       const rawRefreshToken: string | undefined = req.cookies[REFRESH_COOKIE_CONFIG.NAME];
       if (!rawRefreshToken) {
-        return next(new NotAuthenticatedError("No refresh token provided", ERROR_CODES.AUTH_NO_REFRESH_TOKEN));
+        return next(
+          new NotAuthenticatedError("No refresh token provided", ERROR_CODES.AUTH_NO_REFRESH_TOKEN)
+        );
       }
 
       const { user, tokens } = await authService.refresh(rawRefreshToken);

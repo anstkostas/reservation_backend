@@ -60,7 +60,11 @@ async function seedRestaurant(ownerId?: string): Promise<Restaurant> {
 }
 
 /** Inserts a translation row directly — setup only, not through the repository under test. */
-async function seedTranslation(restaurantId: string, locale: string, description: string): Promise<void> {
+async function seedTranslation(
+  restaurantId: string,
+  locale: string,
+  description: string
+): Promise<void> {
   await testPrisma.restaurantTranslation.create({ data: { restaurantId, locale, description } });
 }
 
@@ -191,12 +195,19 @@ describe("restaurantRepository integration tests", () => {
       const untranslated = await seedNamed("B");
       await seedTranslation(translated.id, GREEK, "Ελληνική περιγραφή");
 
-      const page = await restaurantRepository.findPageLocalized({ locale: GREEK, take: 2, after: beforeOurRows });
+      const page = await restaurantRepository.findPageLocalized({
+        locale: GREEK,
+        take: 2,
+        after: beforeOurRows,
+      });
 
       const withRow = page.find((r) => r.id === translated.id);
       const withoutRow = page.find((r) => r.id === untranslated.id);
       expect(withRow?.translations).toHaveLength(1);
-      expect(withRow?.translations[0]).toMatchObject({ locale: GREEK, description: "Ελληνική περιγραφή" });
+      expect(withRow?.translations[0]).toMatchObject({
+        locale: GREEK,
+        description: "Ελληνική περιγραφή",
+      });
       expect(withoutRow?.translations).toEqual([]);
     });
 
@@ -334,10 +345,19 @@ describe("restaurantRepository integration tests", () => {
     it("persists the given scalars and leaves the other columns unchanged", async () => {
       const restaurant = await seedRestaurant();
 
-      const updated = await restaurantRepository.update(restaurant.id, { name: "Renamed Place", capacity: 12 });
+      const updated = await restaurantRepository.update(restaurant.id, {
+        name: "Renamed Place",
+        capacity: 12,
+      });
 
-      expect(updated).toMatchObject({ name: "Renamed Place", capacity: 12, address: restaurant.address });
-      const stored = await testPrisma.restaurant.findUniqueOrThrow({ where: { id: restaurant.id } });
+      expect(updated).toMatchObject({
+        name: "Renamed Place",
+        capacity: 12,
+        address: restaurant.address,
+      });
+      const stored = await testPrisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurant.id },
+      });
       expect(stored).toEqual({ ...restaurant, name: "Renamed Place", capacity: 12 });
     });
 
@@ -351,9 +371,13 @@ describe("restaurantRepository integration tests", () => {
     it("rethrows a non-not-found error (capacity out of Int range) and leaves the row unchanged", async () => {
       const restaurant = await seedRestaurant();
 
-      await expect(restaurantRepository.update(restaurant.id, { capacity: 2 ** 31 })).rejects.toThrow();
+      await expect(
+        restaurantRepository.update(restaurant.id, { capacity: 2 ** 31 })
+      ).rejects.toThrow();
 
-      const stored = await testPrisma.restaurant.findUniqueOrThrow({ where: { id: restaurant.id } });
+      const stored = await testPrisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurant.id },
+      });
       expect(stored.capacity).toBe(restaurant.capacity);
     });
 
@@ -365,7 +389,9 @@ describe("restaurantRepository integration tests", () => {
       );
 
       expect(updatedInTx?.name).toBe("Rolled Back");
-      const stored = await testPrisma.restaurant.findUniqueOrThrow({ where: { id: restaurant.id } });
+      const stored = await testPrisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurant.id },
+      });
       expect(stored.name).toBe(restaurant.name);
     });
 
@@ -383,7 +409,9 @@ describe("restaurantRepository integration tests", () => {
 
       await restaurantRepository.update(restaurant.id, widerInput);
 
-      const stored = await testPrisma.restaurant.findUniqueOrThrow({ where: { id: restaurant.id } });
+      const stored = await testPrisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurant.id },
+      });
       expect(stored.ownerId).toBe(originalOwner.id);
       expect(stored.name).toBe("Renamed Place");
     });
@@ -393,10 +421,20 @@ describe("restaurantRepository integration tests", () => {
     it("creates the row when the (restaurant, locale) pair has none", async () => {
       const restaurant = await seedRestaurant();
 
-      const row = await restaurantRepository.upsertTranslation(restaurant.id, GREEK, "Νέα περιγραφή");
+      const row = await restaurantRepository.upsertTranslation(
+        restaurant.id,
+        GREEK,
+        "Νέα περιγραφή"
+      );
 
-      expect(row).toMatchObject({ restaurantId: restaurant.id, locale: GREEK, description: "Νέα περιγραφή" });
-      expect(await testPrisma.restaurantTranslation.count({ where: { restaurantId: restaurant.id } })).toBe(1);
+      expect(row).toMatchObject({
+        restaurantId: restaurant.id,
+        locale: GREEK,
+        description: "Νέα περιγραφή",
+      });
+      expect(
+        await testPrisma.restaurantTranslation.count({ where: { restaurantId: restaurant.id } })
+      ).toBe(1);
     });
 
     // JSDoc: one row per (restaurant, locale) — an upsert updates in place, never duplicates.
@@ -406,7 +444,9 @@ describe("restaurantRepository integration tests", () => {
 
       await restaurantRepository.upsertTranslation(restaurant.id, GREEK, "Νέα περιγραφή");
 
-      const rows = await testPrisma.restaurantTranslation.findMany({ where: { restaurantId: restaurant.id } });
+      const rows = await testPrisma.restaurantTranslation.findMany({
+        where: { restaurantId: restaurant.id },
+      });
       expect(rows).toHaveLength(1);
       expect(rows[0].description).toBe("Νέα περιγραφή");
     });
@@ -418,7 +458,9 @@ describe("restaurantRepository integration tests", () => {
         restaurantRepository.upsertTranslation(restaurant.id, GREEK, "Rolled back", tx)
       );
 
-      expect(await testPrisma.restaurantTranslation.count({ where: { restaurantId: restaurant.id } })).toBe(0);
+      expect(
+        await testPrisma.restaurantTranslation.count({ where: { restaurantId: restaurant.id } })
+      ).toBe(0);
     });
   });
 
@@ -429,7 +471,9 @@ describe("restaurantRepository integration tests", () => {
 
       expect(await restaurantRepository.assignOwner(restaurant.id, owner.id)).toBe(true);
 
-      const stored = await testPrisma.restaurant.findUniqueOrThrow({ where: { id: restaurant.id } });
+      const stored = await testPrisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurant.id },
+      });
       expect(stored.ownerId).toBe(owner.id);
     });
 
@@ -441,7 +485,9 @@ describe("restaurantRepository integration tests", () => {
 
       expect(await restaurantRepository.assignOwner(restaurant.id, otherUser.id)).toBe(false);
 
-      const stored = await testPrisma.restaurant.findUniqueOrThrow({ where: { id: restaurant.id } });
+      const stored = await testPrisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurant.id },
+      });
       expect(stored.ownerId).toBe(originalOwner.id);
     });
 
@@ -457,7 +503,9 @@ describe("restaurantRepository integration tests", () => {
 
       await expect(restaurantRepository.assignOwner(restaurant.id, randomUUID())).rejects.toThrow();
 
-      const stored = await testPrisma.restaurant.findUniqueOrThrow({ where: { id: restaurant.id } });
+      const stored = await testPrisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurant.id },
+      });
       expect(stored.ownerId).toBeNull();
     });
 
@@ -470,7 +518,9 @@ describe("restaurantRepository integration tests", () => {
       );
 
       expect(assignedInTx).toBe(true);
-      const stored = await testPrisma.restaurant.findUniqueOrThrow({ where: { id: restaurant.id } });
+      const stored = await testPrisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurant.id },
+      });
       expect(stored.ownerId).toBeNull();
     });
   });

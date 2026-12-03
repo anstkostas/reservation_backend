@@ -213,11 +213,7 @@ export const restaurantRepository = {
    * @returns {Promise<boolean>} True if the owner was assigned; false if the restaurant does not exist or already has an owner
    * @throws {Error} Any DB error (e.g. FK violation for an unknown user) — propagates to globalErrorHandler
    */
-  async assignOwner(
-    id: string,
-    ownerId: string,
-    tx?: Prisma.TransactionClient
-  ): Promise<boolean> {
+  async assignOwner(id: string, ownerId: string, tx?: Prisma.TransactionClient): Promise<boolean> {
     const client = tx ?? prisma;
     const { count } = await client.restaurant.updateMany({
       where: { id, ownerId: null },

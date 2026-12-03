@@ -1,7 +1,6 @@
 import { ValidationError } from "@/errors/index.js";
 import { RESERVATION_BOOKING_WINDOW_MONTHS, ERROR_CODES } from "@/constants/index.js";
 
-
 /**
  * Validates that a reservation's scheduled datetime satisfies the booking window rules.
  *
@@ -26,7 +25,11 @@ import { RESERVATION_BOOKING_WINDOW_MONTHS, ERROR_CODES } from "@/constants/inde
 export function validateReservationDateTime(scheduledAt: Date): void {
   const minTime = new Date(Date.now() + 30 * 60 * 1000); // 30-minute minimum lead time
   if (scheduledAt < minTime) {
-    throw new ValidationError("Reservation must be at least 30 minutes from now", [], ERROR_CODES.RESERVATION_TIME_INVALID);
+    throw new ValidationError(
+      "Reservation must be at least 30 minutes from now",
+      [],
+      ERROR_CODES.RESERVATION_TIME_INVALID
+    );
   }
   const maxTime = new Date();
   maxTime.setMonth(maxTime.getMonth() + RESERVATION_BOOKING_WINDOW_MONTHS);

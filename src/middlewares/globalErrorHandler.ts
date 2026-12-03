@@ -45,7 +45,7 @@ export function globalErrorHandler(
     // details only exists on ValidationError
     details = err instanceof ValidationError ? err.details : undefined;
   } else if (err instanceof Prisma.PrismaClientKnownRequestError) {
-    if (err.code.startsWith('P')) {
+    if (err.code.startsWith("P")) {
       // Known Prisma code (e.g. P2002 unique violation) — convert to a readable message.
       const converted = ValidationError.fromPrisma(err);
       statusCode = converted.statusCode;
@@ -55,13 +55,13 @@ export function globalErrorHandler(
     } else {
       // Native error code (e.g. ECONNREFUSED) — DB unreachable during a request.
       statusCode = 503;
-      message = 'Service temporarily unavailable. Please try again later.';
+      message = "Service temporarily unavailable. Please try again later.";
       code = ERROR_CODES.SERVICE_UNAVAILABLE;
     }
   } else if (err instanceof Prisma.PrismaClientInitializationError) {
     // DB unreachable at client initialization time.
     statusCode = 503;
-    message = 'Service temporarily unavailable. Please try again later.';
+    message = "Service temporarily unavailable. Please try again later.";
     code = ERROR_CODES.SERVICE_UNAVAILABLE;
   }
 

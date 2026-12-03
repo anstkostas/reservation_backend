@@ -146,7 +146,7 @@ describe("authService", () => {
 
     it("propagates errors thrown by userService.createUser", async () => {
       vi.mocked(userService.createUser).mockRejectedValue(
-        new ValidationError("Email already taken", []),
+        new ValidationError("Email already taken", [])
       );
 
       const thrown = await authService
@@ -179,32 +179,26 @@ describe("authService", () => {
       const thrown = await authService.refresh("invalid-token").catch((e: unknown) => e);
 
       expect(thrown).toBeInstanceOf(NotAuthenticatedError);
-      expect((thrown as NotAuthenticatedError).message).toBe(
-        "Invalid or expired refresh token",
-      );
+      expect((thrown as NotAuthenticatedError).message).toBe("Invalid or expired refresh token");
     });
 
     it("throws NotAuthenticatedError for an expired JWT", async () => {
       // Embed a past exp — same technique as makeExpiredJwt in testUtils.ts.
       const expiredToken = jwt.sign(
         { id: mockUser.id, exp: Math.floor(Date.now() / 1000) - 60 },
-        REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET,
+        REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET
       );
 
       const thrown = await authService.refresh(expiredToken).catch((e: unknown) => e);
 
       expect(thrown).toBeInstanceOf(NotAuthenticatedError);
-      expect((thrown as NotAuthenticatedError).message).toBe(
-        "Invalid or expired refresh token",
-      );
+      expect((thrown as NotAuthenticatedError).message).toBe("Invalid or expired refresh token");
     });
 
     it("calls deleteAllForUser and throws when token is not in DB (reuse attack)", async () => {
-      const validToken = jwt.sign(
-        { id: mockUser.id },
-        REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET,
-        { expiresIn: "7d" },
-      );
+      const validToken = jwt.sign({ id: mockUser.id }, REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET, {
+        expiresIn: "7d",
+      });
       vi.mocked(refreshTokenRepository.findByRawToken).mockResolvedValue(null);
 
       const thrown = await authService.refresh(validToken).catch((e: unknown) => e);
@@ -212,16 +206,14 @@ describe("authService", () => {
       expect(refreshTokenRepository.deleteAllForUser).toHaveBeenCalledWith(mockUser.id);
       expect(thrown).toBeInstanceOf(NotAuthenticatedError);
       expect((thrown as NotAuthenticatedError).message).toBe(
-        "Refresh token reuse detected — all sessions invalidated",
+        "Refresh token reuse detected — all sessions invalidated"
       );
     });
 
     it("calls deleteById and throws when DB record is expired", async () => {
-      const validToken = jwt.sign(
-        { id: mockUser.id },
-        REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET,
-        { expiresIn: "7d" },
-      );
+      const validToken = jwt.sign({ id: mockUser.id }, REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET, {
+        expiresIn: "7d",
+      });
       const expiredRecord: RefreshToken = {
         ...mockRefreshTokenRecord,
         expiresAt: new Date(Date.now() - 1000),
@@ -236,41 +228,29 @@ describe("authService", () => {
     });
 
     it("calls deleteById and throws when the user no longer exists", async () => {
-      const validToken = jwt.sign(
-        { id: mockUser.id },
-        REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET,
-        { expiresIn: "7d" },
-      );
-      vi.mocked(refreshTokenRepository.findByRawToken).mockResolvedValue(
-        mockRefreshTokenRecord,
-      );
+      const validToken = jwt.sign({ id: mockUser.id }, REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET, {
+        expiresIn: "7d",
+      });
+      vi.mocked(refreshTokenRepository.findByRawToken).mockResolvedValue(mockRefreshTokenRecord);
       vi.mocked(userRepository.findById).mockResolvedValue(null);
 
       const thrown = await authService.refresh(validToken).catch((e: unknown) => e);
 
-      expect(refreshTokenRepository.deleteById).toHaveBeenCalledWith(
-        mockRefreshTokenRecord.id,
-      );
+      expect(refreshTokenRepository.deleteById).toHaveBeenCalledWith(mockRefreshTokenRecord.id);
       expect(thrown).toBeInstanceOf(NotAuthenticatedError);
       expect((thrown as NotAuthenticatedError).message).toBe("User not found");
     });
 
     it("rotates tokens and returns the updated user on a valid token", async () => {
-      const validToken = jwt.sign(
-        { id: mockUser.id },
-        REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET,
-        { expiresIn: "7d" },
-      );
-      vi.mocked(refreshTokenRepository.findByRawToken).mockResolvedValue(
-        mockRefreshTokenRecord,
-      );
+      const validToken = jwt.sign({ id: mockUser.id }, REFRESH_AUTH_CONFIG.REFRESH_TOKEN_SECRET, {
+        expiresIn: "7d",
+      });
+      vi.mocked(refreshTokenRepository.findByRawToken).mockResolvedValue(mockRefreshTokenRecord);
       vi.mocked(userRepository.findById).mockResolvedValue(mockUser);
 
       const result = await authService.refresh(validToken);
 
-      expect(refreshTokenRepository.deleteById).toHaveBeenCalledWith(
-        mockRefreshTokenRecord.id,
-      );
+      expect(refreshTokenRepository.deleteById).toHaveBeenCalledWith(mockRefreshTokenRecord.id);
       expect(result.user.id).toBe(mockUser.id);
       expect(result.tokens.accessToken).toBeTruthy();
       expect(result.tokens.refreshToken).toBeTruthy();

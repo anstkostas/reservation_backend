@@ -175,7 +175,8 @@ const swaggerSpec = swaggerJSDoc({
                 en: { type: "string" },
                 el: { type: "string", nullable: true },
               },
-              description: "Both locales — EN is the canonical text; EL is null when no translation exists.",
+              description:
+                "Both locales — EN is the canonical text; EL is null when no translation exists.",
             },
             address: {
               type: "string",
@@ -289,7 +290,8 @@ const swaggerSpec = swaggerJSDoc({
               description: "Count of all rows matching the filters, ignoring the cursor.",
             },
           },
-          description: "Pagination info returned as a top-level `meta` field on paginated list endpoints.",
+          description:
+            "Pagination info returned as a top-level `meta` field on paginated list endpoints.",
         },
         SignupInput: {
           type: "object",
@@ -329,7 +331,8 @@ const swaggerSpec = swaggerJSDoc({
               type: "string",
               format: "uuid",
               nullable: true,
-              description: "Required when role is 'owner' — the restaurant this account will claim.",
+              description:
+                "Required when role is 'owner' — the restaurant this account will claim.",
               example: null,
             },
           },

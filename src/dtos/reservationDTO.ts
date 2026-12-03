@@ -1,8 +1,4 @@
-import type {
-  Reservation,
-  Restaurant,
-  User,
-} from "../generated/prisma/index.js";
+import type { Reservation, Restaurant, User } from "../generated/prisma/index.js";
 
 /**
  * API-facing reservation status.

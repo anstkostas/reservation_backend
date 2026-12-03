@@ -1,11 +1,11 @@
-import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../../generated/prisma/index.js';
-import { DB_CONFIG } from '../../config/env.js';
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../../generated/prisma/index.js";
+import { DB_CONFIG } from "../../config/env.js";
 
 // Intentionally NOT the globalThis singleton from prismaClient.ts —
 // tests must use this client so they always talk to the test DB, not dev.
 const poolConfig =
-  'URL' in DB_CONFIG
+  "URL" in DB_CONFIG
     ? { connectionString: DB_CONFIG.URL }
     : {
         host: DB_CONFIG.HOST,

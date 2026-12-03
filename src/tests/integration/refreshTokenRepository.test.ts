@@ -85,7 +85,12 @@ describe("refreshTokenRepository integration tests", () => {
       const targetToken = `raw-${randomUUID()}`;
       await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, familyId, futureExpiry());
       await refreshTokenRepository.create(targetToken, userId, familyId, expiresAt);
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, otherUserId, randomUUID(), futureExpiry());
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        otherUserId,
+        randomUUID(),
+        futureExpiry()
+      );
 
       const found = await refreshTokenRepository.findByRawToken(targetToken);
 
@@ -110,7 +115,12 @@ describe("refreshTokenRepository integration tests", () => {
     });
 
     it("returns null for an unknown token", async () => {
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, randomUUID(), futureExpiry());
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        userId,
+        randomUUID(),
+        futureExpiry()
+      );
 
       expect(await refreshTokenRepository.findByRawToken(`unknown-${randomUUID()}`)).toBeNull();
     });
@@ -136,9 +146,24 @@ describe("refreshTokenRepository integration tests", () => {
     it("removes every token in the family and keeps the user's other family", async () => {
       const reusedFamily = randomUUID();
       const otherFamily = randomUUID();
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, reusedFamily, futureExpiry());
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, reusedFamily, pastExpiry());
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, otherFamily, futureExpiry());
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        userId,
+        reusedFamily,
+        futureExpiry()
+      );
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        userId,
+        reusedFamily,
+        pastExpiry()
+      );
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        userId,
+        otherFamily,
+        futureExpiry()
+      );
 
       await refreshTokenRepository.deleteByFamily(reusedFamily);
 
@@ -150,9 +175,24 @@ describe("refreshTokenRepository integration tests", () => {
 
   describe("deleteAllForUser", () => {
     it("removes every token of the user across families and leaves other users untouched", async () => {
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, randomUUID(), futureExpiry());
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, randomUUID(), futureExpiry());
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, otherUserId, randomUUID(), futureExpiry());
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        userId,
+        randomUUID(),
+        futureExpiry()
+      );
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        userId,
+        randomUUID(),
+        futureExpiry()
+      );
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        otherUserId,
+        randomUUID(),
+        futureExpiry()
+      );
 
       await refreshTokenRepository.deleteAllForUser(userId);
 
@@ -163,9 +203,24 @@ describe("refreshTokenRepository integration tests", () => {
 
   describe("pruneExpired", () => {
     it("deletes only expired tokens and returns the deleted count", async () => {
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, randomUUID(), pastExpiry());
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, otherUserId, randomUUID(), pastExpiry());
-      await refreshTokenRepository.create(`raw-${randomUUID()}`, userId, randomUUID(), futureExpiry());
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        userId,
+        randomUUID(),
+        pastExpiry()
+      );
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        otherUserId,
+        randomUUID(),
+        pastExpiry()
+      );
+      await refreshTokenRepository.create(
+        `raw-${randomUUID()}`,
+        userId,
+        randomUUID(),
+        futureExpiry()
+      );
 
       const deletedCount = await refreshTokenRepository.pruneExpired();
 

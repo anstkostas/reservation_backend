@@ -38,12 +38,19 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
 
   try {
     if (req.cookies === undefined) {
-      return next(new NotAuthenticatedError("Cookie parser middleware not configured", ERROR_CODES.AUTH_COOKIE_PARSER_MISSING));
+      return next(
+        new NotAuthenticatedError(
+          "Cookie parser middleware not configured",
+          ERROR_CODES.AUTH_COOKIE_PARSER_MISSING
+        )
+      );
     }
 
     const token: string | undefined = req.cookies[COOKIE_CONFIG.NAME];
     if (!token) {
-      return next(new NotAuthenticatedError("No authentication token provided", ERROR_CODES.AUTH_NO_TOKEN));
+      return next(
+        new NotAuthenticatedError("No authentication token provided", ERROR_CODES.AUTH_NO_TOKEN)
+      );
     }
 
     // cast is safe — we control the payload shape when signing (see JwtPayloadWithId above)

@@ -191,9 +191,7 @@ describe("Restaurant /me integration tests", () => {
     });
 
     it("returns 401 when no cookie is sent", async () => {
-      const res = await request(app)
-        .put("/api/restaurants/me")
-        .send({ name: "Valid Name" });
+      const res = await request(app).put("/api/restaurants/me").send({ name: "Valid Name" });
 
       expect(res.status).toBe(HTTP_STATUS.NOT_AUTHENTICATED);
     });

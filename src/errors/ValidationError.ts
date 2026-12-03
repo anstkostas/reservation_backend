@@ -47,6 +47,6 @@ export class ValidationError extends Error {
       // No field-level details — surfaces as a root-level message on the frontend
       return new ValidationError(`${fields} already in use`, [], ERROR_CODES.RESOURCE_CONFLICT);
     }
-    return new ValidationError('An unexpected error occurred.', [], ERROR_CODES.INTERNAL_ERROR);
+    return new ValidationError("An unexpected error occurred.", [], ERROR_CODES.INTERNAL_ERROR);
   }
 }

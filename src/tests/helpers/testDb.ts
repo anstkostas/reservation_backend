@@ -1,5 +1,5 @@
-import { testPrisma } from './testPrismaClient.js';
-import type { Prisma } from '../../generated/prisma/index.js';
+import { testPrisma } from "./testPrismaClient.js";
+import type { Prisma } from "../../generated/prisma/index.js";
 
 // Captured here so test files can pass it into repository calls
 let tx: Prisma.TransactionClient;
@@ -28,10 +28,10 @@ export async function startTestTransaction(): Promise<void> {
 }
 
 export function rollbackTestTransaction(): void {
-  if (rollback) rollback(new Error('test rollback'));
+  if (rollback) rollback(new Error("test rollback"));
 }
 
-const FORCED_ROLLBACK = new Error('forced rollback');
+const FORCED_ROLLBACK = new Error("forced rollback");
 
 /**
  * Runs [work] inside a test-DB transaction, then forces a rollback and returns what [work]
