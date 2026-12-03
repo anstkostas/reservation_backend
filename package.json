@@ -27,7 +27,7 @@
     "build": "tsc && tsc-alias",
     "start": "node dist/server.js",
     "start:prod": "NODE_ENV=production node dist/server.js",
-    "lint": "eslint src",
+    "lint": "eslint src && prettier --check src",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write src",
     "test": "NODE_ENV=test vitest run",
