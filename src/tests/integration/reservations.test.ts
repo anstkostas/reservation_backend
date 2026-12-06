@@ -20,8 +20,9 @@
  *   DELETE /:id 200 soft cancel (status = canceled), DELETE /:id 401 no auth,
  *   DELETE /:id 403 owner role rejected, DELETE /:id 403 cross-user cancel,
  *   DELETE /:id 400 cancel already-canceled, DELETE /:id 404 not found,
- *   POST /:id/resolve 200 mark completed, POST /:id/resolve 200 mark no-show,
- *   POST /:id/resolve 400 non-active reservation, POST /:id/resolve 401 no auth,
+ *   POST /:id/resolve 200 mark completed (resolvedBy owner + resolvedAt stored), POST /:id/resolve 200 mark no-show,
+ *   POST /:id/resolve 400 non-active reservation, POST /:id/resolve 400 outside resolve window
+ *   (future / 25h old), POST /:id/resolve 401 no auth,
  *   POST /:id/resolve 403 customer role rejected,
  *   POST /:id/resolve 403 wrong restaurant owner, POST /:id/resolve 404 not found.
  * Not yet covered: POST /create 400 validation error (invalid restaurantId param format);
@@ -609,6 +610,9 @@ describe("DELETE /api/reservations/:id — auth guards and cross-user protection
 // ---------------------------------------------------------------------------
 
 describe("POST /api/reservations/:id/resolve", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  // inside the owner resolve window — the seed default (now + 3h) is too early to resolve
+  const oneHourAgo = (): Date => new Date(Date.now() - HOUR_MS);
   let customer: { id: string };
   let owner1: { id: string };
   let owner2: { id: string };
@@ -653,10 +657,11 @@ describe("POST /api/reservations/:id/resolve", () => {
     });
   });
 
-  it("responds 200 and marks the reservation as completed", async () => {
+  it("responds 200, marks the reservation as completed and records the owner as resolver", async () => {
     const reservation = await testSeeds.createReservation({
       restaurantId: restaurant1Id,
       customerId: customer.id,
+      scheduledAt: oneHourAgo(),
     });
     const token = makeJwt(owner1.id, "owner");
 
@@ -667,12 +672,17 @@ describe("POST /api/reservations/:id/resolve", () => {
 
     expect(res.status).toBe(HTTP_STATUS.OK);
     expect(res.body.data.status).toBe("completed");
+    // Oracle: plan D7 — owner resolve stores resolvedBy "owner" + resolvedAt (not exposed in the DTO, D8)
+    const stored = await testPrisma.reservation.findUnique({ where: { id: reservation.id } });
+    expect(stored?.resolvedBy).toBe("owner");
+    expect(stored?.resolvedAt).toBeInstanceOf(Date);
   });
 
   it("responds 200 and marks the reservation as no-show", async () => {
     const reservation = await testSeeds.createReservation({
       restaurantId: restaurant1Id,
       customerId: customer.id,
+      scheduledAt: oneHourAgo(),
     });
     const token = makeJwt(owner1.id, "owner");
 
@@ -700,6 +710,30 @@ describe("POST /api/reservations/:id/resolve", () => {
       .send({ status: "completed" });
 
     expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+    expect(res.body.code).toBe(ERROR_CODES.RESERVATION_NOT_ACTIVE);
+  });
+
+  // Oracle: plan D4 — owners may resolve only within [scheduledAt, scheduledAt + 24h)
+  it.each([
+    ["a future reservation", () => new Date(Date.now() + 3 * HOUR_MS)],
+    ["a reservation 25h old", () => new Date(Date.now() - 25 * HOUR_MS)],
+  ])("responds 400 RESERVATION_OUTSIDE_RESOLVE_WINDOW for %s", async (_label, scheduledAt) => {
+    const reservation = await testSeeds.createReservation({
+      restaurantId: restaurant1Id,
+      customerId: customer.id,
+      scheduledAt: scheduledAt(),
+    });
+    const token = makeJwt(owner1.id, "owner");
+
+    const res = await request(app)
+      .post(`/api/reservations/${reservation.id}/resolve`)
+      .set("Cookie", `${COOKIE_CONFIG.NAME}=${token}`)
+      .send({ status: "completed" });
+
+    expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+    expect(res.body.code).toBe(ERROR_CODES.RESERVATION_OUTSIDE_RESOLVE_WINDOW);
+    const stored = await testPrisma.reservation.findUnique({ where: { id: reservation.id } });
+    expect(stored?.status).toBe("active");
   });
 
   it("responds 401 when no cookie is sent", async () => {

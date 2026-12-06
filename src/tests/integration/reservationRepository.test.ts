@@ -11,7 +11,9 @@
  *   unknown id, rethrows malformed id, tx rollback); countActiveBySlot (active rows at the exact slot regardless of people, ignores non-active
  *   statuses / other times / other restaurants, tx read, holds FOR UPDATE row locks inside a
  *   tx); findActiveByCustomerInWindow (conflict just inside ±4h, none just outside, exact ±4h
- *   boundary, any restaurant, ignores non-active and other customers, excludeId, tx read).
+ *   boundary, any restaurant, ignores non-active and other customers, excludeId, tx read);
+ *   completeStaleActive (only active rows older than the cutoff → completed / system / resolvedAt,
+ *   newer active + non-active rows untouched, returns the count, repeat-safe).
  * Not yet covered: none.
  * Possible expansions: countActiveBySlot without tx takes no lock.
  */
@@ -25,7 +27,7 @@ import {
 import { testPrisma } from "@/tests/helpers/testPrismaClient.js";
 import { testSeeds } from "@/tests/helpers/seeds.js";
 import { inRolledBackTx } from "@/tests/helpers/testDb.js";
-import { RESERVATION_STATUS } from "@/constants/index.js";
+import { RESERVATION_STATUS, RESOLVED_BY } from "@/constants/index.js";
 import type { Prisma, Reservation, Restaurant, User } from "../../generated/prisma/index.js";
 
 const MINUTE_MS = 60 * 1000;
@@ -843,6 +845,76 @@ describe("reservationRepository integration tests", () => {
       });
 
       expect(found).not.toBeNull();
+    });
+  });
+
+  describe("completeStaleActive", () => {
+    // Table-wide update: anchor "now" in 2000 so rows other files left behind (all far newer)
+    // can never fall before the cutoff — the return value stays exactly our own rows.
+    // Oracle: plan D2/D3/D7 — grace 24h; stale active → completed, resolvedBy system, resolvedAt = now.
+    const NOW = new Date(Date.UTC(2000, 0, 15, 12, 0, 0));
+    const CUTOFF = at(NOW, -24 * HOUR_MS);
+
+    it("completes only active rows older than the cutoff and returns their count", async () => {
+      const stale = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: at(NOW, -25 * HOUR_MS),
+      });
+      const untouchedSeeds = [
+        { scheduledAt: at(NOW, -23 * HOUR_MS), status: "active" },
+        { scheduledAt: at(NOW, 3 * HOUR_MS), status: "active" },
+        { scheduledAt: at(NOW, -25 * HOUR_MS), status: "canceled" },
+        { scheduledAt: at(NOW, -25 * HOUR_MS), status: "no_show" },
+        { scheduledAt: at(NOW, -25 * HOUR_MS), status: "completed" },
+      ] as const;
+      const untouched = await Promise.all(
+        untouchedSeeds.map((seed) =>
+          seedReservation({ restaurantId: restaurant.id, customerId: customer.id, ...seed })
+        )
+      );
+
+      const count = await reservationRepository.completeStaleActive({
+        cutoff: CUTOFF,
+        resolvedAt: NOW,
+      });
+
+      expect(count).toBe(1);
+      const staleRow = await testPrisma.reservation.findUnique({ where: { id: stale.id } });
+      expect(staleRow?.status).toBe(RESERVATION_STATUS.COMPLETED);
+      expect(staleRow?.resolvedBy).toBe(RESOLVED_BY.SYSTEM);
+      expect(staleRow?.resolvedAt).toEqual(NOW);
+
+      const untouchedRows = await testPrisma.reservation.findMany({
+        where: { id: { in: untouched.map((row) => row.id) } },
+      });
+      expect(untouchedRows).toHaveLength(untouchedSeeds.length);
+      for (const row of untouchedRows) {
+        const original = untouched.find((seeded) => seeded.id === row.id);
+        expect(row.status).toBe(original?.status);
+        expect(row.resolvedBy).toBeNull();
+        expect(row.resolvedAt).toBeNull();
+      }
+    });
+
+    it("is repeat-safe — a second run finds nothing left to complete", async () => {
+      await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        scheduledAt: at(NOW, -25 * HOUR_MS),
+      });
+
+      const first = await reservationRepository.completeStaleActive({
+        cutoff: CUTOFF,
+        resolvedAt: NOW,
+      });
+      const second = await reservationRepository.completeStaleActive({
+        cutoff: CUTOFF,
+        resolvedAt: NOW,
+      });
+
+      expect(first).toBe(1);
+      expect(second).toBe(0);
     });
   });
 });

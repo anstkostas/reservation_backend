@@ -10,7 +10,9 @@
  *           people-only skips time checks (regression-guard), happy path;
  *         cancelReservation — not-found, ownership guard, active-only (regression-guard), soft-cancel sets canceled;
  *         resolveReservation — owner guard, owner-no-restaurant, not-found, wrong-restaurant,
- *           active-only (regression-guard), no-show maps to no_show, completed mapping;
+ *           active-only (regression-guard), no-show maps to no_show, completed mapping,
+ *           resolvedBy owner + resolvedAt stamped, resolve-window boundaries (scheduledAt, +24h);
+ *         autoResolveStaleReservations — cutoff = now − 24h, resolvedAt = now, returns the count;
  *         listOwnerReservations — owner guard, owner-no-restaurant (both short-circuit before findPage),
  *           view → status filter + direction mapping, limit + 1 / cursor forwarding, search split into
  *           terms, countMatching uses the page's filter, nextCursor payload { view, scheduledAt, id };
@@ -22,13 +24,18 @@
  *           `updated == null → NotFoundError` re-check after update (update/cancel/resolve).
  */
 
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { reservationService } from "@/services/reservationService.js";
 import { restaurantRepository, reservationRepository } from "@/repositories/index.js";
 import { validateReservationDateTime, decodeCursor } from "@/utils/index.js";
 import { prisma } from "@/config/prismaClient.js";
 import { NotFoundError, ValidationError, ForbiddenError } from "@/errors/index.js";
-import { ERROR_CODES, RESERVATION_STATUS, RESERVATION_VIEWS } from "@/constants/index.js";
+import {
+  ERROR_CODES,
+  RESERVATION_STATUS,
+  RESERVATION_VIEWS,
+  RESOLVED_BY,
+} from "@/constants/index.js";
 import { Role, type Reservation, type Restaurant } from "../../generated/prisma/index.js";
 import type { UserOutput } from "@/dtos/index.js";
 
@@ -46,6 +53,7 @@ vi.mock("../../repositories/index.js", () => ({
     update: vi.fn(),
     findPage: vi.fn(),
     countMatching: vi.fn(),
+    completeStaleActive: vi.fn(),
   },
 }));
 
@@ -107,6 +115,8 @@ const mockActiveReservation: Reservation = {
   status: RESERVATION_STATUS.ACTIVE,
   restaurantId,
   customerId,
+  resolvedBy: null,
+  resolvedAt: null,
 };
 
 describe("reservationService", () => {
@@ -469,6 +479,20 @@ describe("reservationService", () => {
   });
 
   describe("resolveReservation", () => {
+    // Plan D4: owners may resolve only inside [scheduledAt, scheduledAt + 24h). slotA is a fixed past
+    // instant, so pin "now" to 1h after it — only Date is faked; promises/timers stay real.
+    const HOUR_MS = 60 * 60 * 1000;
+    const insideWindow = new Date(slotA.getTime() + HOUR_MS);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(insideWindow);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     it("throws ForbiddenError when the user is not an owner", async () => {
       // Oracle: DOMAIN.md roles — only owners resolve reservations.
       const thrown = await reservationService
@@ -548,7 +572,11 @@ describe("reservationService", () => {
 
       expect(reservationRepository.update).toHaveBeenCalledWith(
         reservationId,
-        { status: RESERVATION_STATUS.NO_SHOW },
+        {
+          status: RESERVATION_STATUS.NO_SHOW,
+          resolvedBy: RESOLVED_BY.OWNER,
+          resolvedAt: insideWindow,
+        },
         expect.anything()
       );
       expect(result.status).toBe("no-show");
@@ -569,12 +597,67 @@ describe("reservationService", () => {
         mockOwner
       );
 
+      // Oracle: plan D7 — an owner resolve stamps resolvedBy "owner" and resolvedAt = now.
       expect(reservationRepository.update).toHaveBeenCalledWith(
         reservationId,
-        { status: RESERVATION_STATUS.COMPLETED },
+        {
+          status: RESERVATION_STATUS.COMPLETED,
+          resolvedBy: RESOLVED_BY.OWNER,
+          resolvedAt: insideWindow,
+        },
         expect.anything()
       );
       expect(result.status).toBe("completed");
+    });
+
+    // [label, now relative to scheduledAt, allowed] — oracle: plan D4, window [scheduledAt, scheduledAt + 24h)
+    const windowCases = [
+      ["exactly at scheduledAt", 0, true],
+      ["1 ms before scheduledAt", -1, false],
+      ["1 ms before the 24h deadline", 24 * HOUR_MS - 1, true],
+      ["exactly at the 24h deadline", 24 * HOUR_MS, false],
+    ] as const;
+
+    it.each(windowCases)("resolve %s → allowed: %s", async (_label, offsetMs, allowed) => {
+      vi.setSystemTime(new Date(slotA.getTime() + offsetMs));
+      vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
+      vi.mocked(reservationRepository.findById).mockResolvedValue(mockActiveReservation);
+      vi.mocked(reservationRepository.update).mockResolvedValue({
+        ...mockActiveReservation,
+        status: RESERVATION_STATUS.COMPLETED,
+      });
+
+      const thrown = await reservationService
+        .resolveReservation(reservationId, "completed", mockOwner)
+        .then(() => null)
+        .catch((e: unknown) => e);
+
+      if (allowed) {
+        expect(thrown).toBeNull();
+        expect(reservationRepository.update).toHaveBeenCalledTimes(1);
+      } else {
+        expect(thrown).toBeInstanceOf(ValidationError);
+        expect((thrown as ValidationError).code).toBe(
+          ERROR_CODES.RESERVATION_OUTSIDE_RESOLVE_WINDOW
+        );
+        expect(reservationRepository.update).not.toHaveBeenCalled();
+      }
+    });
+  });
+
+  describe("autoResolveStaleReservations", () => {
+    it("completes reservations older than the 24h grace period and returns the count", async () => {
+      // Oracle: plan D2/D3/D7 — cutoff = now − 24h, rows stamped resolvedAt = now.
+      const now = new Date("2026-12-06T12:00:00.000Z");
+      vi.mocked(reservationRepository.completeStaleActive).mockResolvedValue(3);
+
+      const count = await reservationService.autoResolveStaleReservations(now);
+
+      expect(reservationRepository.completeStaleActive).toHaveBeenCalledWith({
+        cutoff: new Date("2026-12-05T12:00:00.000Z"),
+        resolvedAt: now,
+      });
+      expect(count).toBe(3);
     });
   });
 

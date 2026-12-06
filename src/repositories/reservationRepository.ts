@@ -4,6 +4,7 @@ import {
   PRISMA_ERROR_CODES,
   RESERVATION_BUFFER_HOURS,
   RESERVATION_STATUS,
+  RESOLVED_BY,
 } from "@/constants/index.js";
 import type { ReservationWithRelations } from "@/dtos/reservationDTO.js";
 
@@ -265,5 +266,26 @@ export const reservationRepository = {
         ...(excludeId ? { id: { not: excludeId } } : {}),
       },
     });
+  },
+
+  /**
+   * Marks every active reservation scheduled before `cutoff` as completed by the system.
+   * Safe to repeat — rows already resolved no longer match `status: active`.
+   *
+   * @param {object} options
+   * @param {Date} options.cutoff - Active reservations scheduled strictly before this are completed
+   * @param {Date} options.resolvedAt - Timestamp written to resolvedAt
+   * @returns {Promise<number>} Number of reservations updated
+   */
+  async completeStaleActive(options: { cutoff: Date; resolvedAt: Date }): Promise<number> {
+    const result = await prisma.reservation.updateMany({
+      where: { status: RESERVATION_STATUS.ACTIVE, scheduledAt: { lt: options.cutoff } },
+      data: {
+        status: RESERVATION_STATUS.COMPLETED,
+        resolvedBy: RESOLVED_BY.SYSTEM,
+        resolvedAt: options.resolvedAt,
+      },
+    });
+    return result.count;
   },
 };

@@ -17,6 +17,8 @@ import { NotFoundError, ValidationError, ForbiddenError } from "@/errors/index.j
 import {
   RESERVATION_STATUS,
   RESERVATION_VIEWS,
+  RESERVATION_RESOLVE_GRACE_HOURS,
+  RESOLVED_BY,
   ERROR_CODES,
   type ReservationView,
 } from "@/constants/index.js";
@@ -42,6 +44,22 @@ function resolveView(view: ReservationView): {
     case RESERVATION_VIEWS.ALL:
       return { statusFilter: {}, direction: "desc" };
   }
+}
+
+const RESOLVE_GRACE_MS = RESERVATION_RESOLVE_GRACE_HOURS * 60 * 60 * 1000;
+
+/**
+ * Whether an owner may still resolve a reservation: inside [scheduledAt, scheduledAt + grace).
+ * Before scheduledAt the guest hasn't had a chance to arrive; after the grace period the
+ * auto-resolve job owns the outcome.
+ *
+ * @param {Date} scheduledAt - The reservation's scheduled time
+ * @param {Date} now - Current time
+ * @returns {boolean} True if the owner may resolve now
+ */
+function isWithinResolveWindow(scheduledAt: Date, now: Date): boolean {
+  const start = scheduledAt.getTime();
+  return now.getTime() >= start && now.getTime() < start + RESOLVE_GRACE_MS;
 }
 
 /**
@@ -332,7 +350,8 @@ export const reservationService = {
    * @param {UserOutput} user - The authenticated owner from req.user
    * @returns {Promise<ReservationOutput>} The updated reservation DTO
    * @throws {ForbiddenError} If the user is not an owner, or reservation belongs to another restaurant
-   * @throws {ValidationError} If the owner has no assigned restaurant, or reservation is not active
+   * @throws {ValidationError} If the owner has no assigned restaurant, the reservation is not active,
+   *   or now is outside the resolve window [scheduledAt, scheduledAt + RESERVATION_RESOLVE_GRACE_HOURS)
    * @throws {NotFoundError} If the reservation is not found
    */
   async resolveReservation(
@@ -375,15 +394,45 @@ export const reservationService = {
         );
       }
 
+      const now = new Date();
+      if (!isWithinResolveWindow(reservation.scheduledAt, now)) {
+        throw new ValidationError(
+          `Reservations can only be resolved between their scheduled time and ${RESERVATION_RESOLVE_GRACE_HOURS} hours after`,
+          [],
+          ERROR_CODES.RESERVATION_OUTSIDE_RESOLVE_WINDOW
+        );
+      }
+
       // Zod validates "no-show" (hyphen) but Prisma stores no_show (underscore) internally
       const prismaStatus =
         status === "no-show" ? RESERVATION_STATUS.NO_SHOW : RESERVATION_STATUS.COMPLETED;
 
-      const updated = await reservationRepository.update(id, { status: prismaStatus }, tx);
+      const updated = await reservationRepository.update(
+        id,
+        { status: prismaStatus, resolvedBy: RESOLVED_BY.OWNER, resolvedAt: now },
+        tx
+      );
       if (!updated)
         throw new NotFoundError("Reservation not found", ERROR_CODES.RESERVATION_NOT_FOUND);
       return reservationOutputDTO(updated);
     });
+  },
+
+  /**
+   * Completes every active reservation whose resolve window has closed
+   * (scheduledAt older than RESERVATION_RESOLVE_GRACE_HOURS), marked as resolved by the system.
+   *
+   * Business rules:
+   * - Never records a no-show — only the owner can do that.
+   * - An unresolved reservation past the grace period is assumed attended → completed.
+   * - Targets all stale rows (not a time slice), so it is safe to repeat and catches up after downtime.
+   *
+   * @param {Date} [now=new Date()] - Current time (injectable for tests)
+   * @returns {Promise<number>} Number of reservations auto-completed
+   */
+  async autoResolveStaleReservations(now: Date = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - RESOLVE_GRACE_MS);
+    return reservationRepository.completeStaleActive({ cutoff, resolvedAt: now });
   },
 
   /**

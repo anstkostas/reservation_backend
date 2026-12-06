@@ -2,6 +2,7 @@ import app from "@/app.js";
 import { SERVER } from "@/config/env.js";
 import { prisma } from "@/config/prismaClient.js";
 import { refreshTokenRepository } from "@/repositories/index.js";
+import { startJobs } from "@/jobs/index.js";
 
 // Render kills the deploy if the port isn't bound quickly — but our Docker Command
 // runs `prisma migrate reset && prisma db seed` concurrently with this process, so
@@ -50,6 +51,9 @@ async function startServer(): Promise<void> {
   if (pruned > 0) {
     console.log(`[LOG] server.startServer: Pruned ${pruned} expired refresh token(s)`);
   }
+
+  // after the DB is reachable — the first run of each job fires immediately
+  startJobs();
 }
 
 startServer();

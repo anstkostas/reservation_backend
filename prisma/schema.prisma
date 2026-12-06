@@ -19,6 +19,12 @@ enum ReservationStatus {
   no_show @map("no-show")
 }
 
+// who closed an active reservation as completed / no-show
+enum ResolvedBy {
+  owner
+  system
+}
+
 model User {
   id            String         @id @default(uuid()) @db.Uuid
   firstname     String         @db.VarChar(100)
@@ -77,6 +83,9 @@ model Reservation {
   customerId   String            @db.Uuid
   restaurant   Restaurant        @relation(fields: [restaurantId], references: [id])
   customer     User              @relation(fields: [customerId], references: [id])
+  // who closed an active booking as completed/no-show; null = not resolved, canceled, or resolved before tracking
+  resolvedBy   ResolvedBy?
+  resolvedAt   DateTime?
 
   // match the paginated list queries: filter by owner's restaurant / by customer, then keyset-sort on
   // (scheduledAt, id); Postgres scans these backwards for the DESC views
