@@ -2,7 +2,7 @@
  * Integration tests for reservationRepository (direct calls against the test DB).
  * Type: integration (real I/O — repository functions + test DB, no HTTP layer).
  * Covers: create (persists with status active by default, tx rollback); findById (found, null,
- *   tx read); findPage (restaurantId / customerId / status / excludeStatus filters, no filter,
+ *   tx read, holds a FOR UPDATE row lock inside a tx, null inside a tx); findPage (restaurantId / customerId / status / excludeStatus filters, no filter,
  *   scheduledAt desc + asc order, take, tie test — identical scheduledAt paged with take 2 returns
  *   every row exactly once in both directions, searchTerms — every word must hit firstname / lastname /
  *   email case-insensitively, joined restaurant + customer projection without password/role);
@@ -172,6 +172,30 @@ describe("reservationRepository integration tests", () => {
       });
 
       expect(found).not.toBeNull();
+    });
+
+    // TODO.md (resolve/cancel race): inside a transaction the read row is locked FOR UPDATE,
+    // so a concurrent cancel / resolve cannot pass the same "is active" check.
+    it("locks the row inside a transaction", async () => {
+      const reservation = await seedReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+      });
+
+      const lockAttemptWhileHeld = await inRolledBackTx(async (tx) => {
+        await reservationRepository.findById(reservation.id, tx);
+        return tryLockFromOtherConnection(reservation.id);
+      });
+
+      expect(lockAttemptWhileHeld).toBeInstanceOf(Error);
+      // Control: once the tx is gone the same query succeeds — proves the query itself is valid.
+      expect(await tryLockFromOtherConnection(reservation.id)).toEqual([{ id: reservation.id }]);
+    });
+
+    it("returns null for an unknown id inside a transaction", async () => {
+      expect(
+        await inRolledBackTx((tx) => reservationRepository.findById(randomUUID(), tx))
+      ).toBeNull();
     });
   });
 

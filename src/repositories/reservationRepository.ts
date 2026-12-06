@@ -89,13 +89,21 @@ export const reservationRepository = {
   /**
    * Finds a single reservation by primary key.
    *
+   * Inside a transaction (tx provided) the row is locked FOR UPDATE until the transaction ends,
+   * so a concurrent cancel / resolve / update of the same reservation waits and then re-reads
+   * the committed status instead of passing the same "is active" check.
+   *
    * @param {string} id - Reservation UUID
-   * @param {Prisma.TransactionClient} [tx] - Optional Prisma transaction client
+   * @param {Prisma.TransactionClient} [tx] - Optional Prisma transaction client — pass it to lock the row
    * @returns {Promise<Reservation | null>} The reservation, or null if not found
    */
   async findById(id: string, tx?: Prisma.TransactionClient): Promise<Reservation | null> {
-    const client = tx ?? prisma;
-    return client.reservation.findUnique({ where: { id } });
+    if (!tx) return prisma.reservation.findUnique({ where: { id } });
+
+    // Prisma's findUnique has no FOR UPDATE — lock with raw SQL first, then read normally
+    // so the result keeps Prisma's typed mapping (enums, dates) instead of raw column values.
+    await tx.$queryRaw`SELECT id FROM "Reservations" WHERE id = ${id}::uuid FOR UPDATE`;
+    return tx.reservation.findUnique({ where: { id } });
   },
 
   /**
