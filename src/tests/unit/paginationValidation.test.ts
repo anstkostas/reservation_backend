@@ -4,8 +4,12 @@
  * Oracle: plan API contract — limit integer 1–100, default 20; view upcoming|history|all, default all;
  *   search trimmed, max 100, empty → ignored; cursor opaque, invalid (bad base64/JSON, wrong shape, or a
  *   reservation cursor whose view ≠ request view) → issue on field "cursor"; unknown keys stripped.
+ *   Owner filters (reservation-list-filters plan D3, D5, D6, D8): view also accepts to-resolve (owner only);
+ *   from/to ISO datetimes, either optional, from < to else issue on "to"; to-resolve + from/to → issue;
+ *   status ∈ completed|no-show|canceled and only with view=history, else issue on "status".
  * Covers: defaults, limit bounds/type, valid cursor decoded to its payload (scheduledAt → Date), tampered
- *   and wrong-shape cursors, mismatched view, over-long cursor, search trim/blank/max, extra keys stripped.
+ *   and wrong-shape cursors, mismatched view, over-long cursor, search trim/blank/max, extra keys stripped,
+ *   owner date range / to-resolve / history status refinements.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -154,6 +158,13 @@ describe("listCustomerReservationsQuerySchema", () => {
     expect(issueFields(result)).toEqual(["cursor"]);
   });
 
+  it("rejects view=to-resolve (owner-only view) on field view", () => {
+    const result = listCustomerReservationsQuerySchema.safeParse({ view: "to-resolve" });
+
+    expect(result.success).toBe(false);
+    expect(issueFields(result)).toEqual(["view"]);
+  });
+
   it("strips search (customer endpoint ignores it) and other unknown keys", () => {
     expect(listCustomerReservationsQuerySchema.parse({ search: "john", foo: "bar" })).toEqual({
       view: "all",
@@ -211,5 +222,112 @@ describe("listOwnerReservationsQuerySchema", () => {
     });
 
     expect(parsed).not.toHaveProperty("restaurantId");
+  });
+
+  describe("date range, to-resolve and history status", () => {
+    const FROM = "2026-12-10T22:00:00.000Z";
+    const TO = "2026-12-11T22:00:00.000Z";
+
+    it("accepts view=to-resolve", () => {
+      expect(listOwnerReservationsQuerySchema.parse({ view: "to-resolve" }).view).toBe(
+        "to-resolve"
+      );
+    });
+
+    it("parses from and to into Dates", () => {
+      const parsed = listOwnerReservationsQuerySchema.parse({
+        view: "upcoming",
+        from: FROM,
+        to: TO,
+      });
+
+      expect(parsed.from).toEqual(new Date(FROM));
+      expect(parsed.to).toEqual(new Date(TO));
+    });
+
+    it("accepts only from, and only to", () => {
+      expect(listOwnerReservationsQuerySchema.safeParse({ from: FROM }).success).toBe(true);
+      expect(listOwnerReservationsQuerySchema.safeParse({ to: TO }).success).toBe(true);
+    });
+
+    it.each([
+      ["from after to", TO, FROM],
+      ["from equal to to", FROM, FROM],
+    ])("rejects %s on field to", (_label, from, to) => {
+      const result = listOwnerReservationsQuerySchema.safeParse({ from, to });
+
+      expect(result.success).toBe(false);
+      expect(issueFields(result)).toEqual(["to"]);
+    });
+
+    it("rejects a non-ISO from on field from", () => {
+      const result = listOwnerReservationsQuerySchema.safeParse({ from: "tomorrow" });
+
+      expect(result.success).toBe(false);
+      expect(issueFields(result)).toEqual(["from"]);
+    });
+
+    it("rejects view=to-resolve combined with from", () => {
+      const result = listOwnerReservationsQuerySchema.safeParse({ view: "to-resolve", from: FROM });
+
+      expect(result.success).toBe(false);
+      expect(issueFields(result)).toEqual(["from"]);
+    });
+
+    it("rejects view=to-resolve combined with to", () => {
+      const result = listOwnerReservationsQuerySchema.safeParse({ view: "to-resolve", to: TO });
+
+      expect(result.success).toBe(false);
+      expect(issueFields(result)).toEqual(["to"]);
+    });
+
+    it.each(["completed", "no-show", "canceled"])(
+      "accepts status=%s with view=history",
+      (status) => {
+        expect(listOwnerReservationsQuerySchema.parse({ view: "history", status }).status).toBe(
+          status
+        );
+      }
+    );
+
+    it.each(["upcoming", "all", "to-resolve"])(
+      "rejects status=no-show with view=%s on field status",
+      (view) => {
+        const result = listOwnerReservationsQuerySchema.safeParse({ view, status: "no-show" });
+
+        expect(result.success).toBe(false);
+        expect(issueFields(result)).toEqual(["status"]);
+      }
+    );
+
+    it("rejects status=no-show when view is left to default (all)", () => {
+      const result = listOwnerReservationsQuerySchema.safeParse({ status: "no-show" });
+
+      expect(result.success).toBe(false);
+      expect(issueFields(result)).toEqual(["status"]);
+    });
+
+    it.each(["active", "no_show"])("rejects status=%s (not a history filter value)", (status) => {
+      const result = listOwnerReservationsQuerySchema.safeParse({ view: "history", status });
+
+      expect(result.success).toBe(false);
+      expect(issueFields(result)).toEqual(["status"]);
+    });
+
+    it("decodes a to-resolve cursor when the view matches", () => {
+      const cursor = encodeCursor({
+        view: "to-resolve",
+        scheduledAt: SCHEDULED_AT,
+        id: RESERVATION_ID,
+      });
+
+      expect(listOwnerReservationsQuerySchema.parse({ view: "to-resolve", cursor }).cursor).toEqual(
+        {
+          view: "to-resolve",
+          scheduledAt: new Date(SCHEDULED_AT),
+          id: RESERVATION_ID,
+        }
+      );
+    });
   });
 });

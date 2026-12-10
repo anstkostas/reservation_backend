@@ -19,6 +19,10 @@ export interface ReservationListFilter {
   excludeStatus?: ReservationStatus;
   /** Each term must match firstname, lastname or email of the customer (case-insensitive). */
   searchTerms?: string[];
+  /** Inclusive lower bound on scheduledAt. */
+  scheduledFrom?: Date;
+  /** Exclusive upper bound on scheduledAt. */
+  scheduledBefore?: Date;
 }
 
 /** Keyset position for the (scheduledAt, id) sort. */
@@ -34,6 +38,15 @@ function buildListWhere(filter: ReservationListFilter): Prisma.ReservationWhereI
   if (filter.customerId) conditions.push({ customerId: filter.customerId });
   if (filter.status) conditions.push({ status: filter.status });
   if (filter.excludeStatus) conditions.push({ status: { not: filter.excludeStatus } });
+  // [from, before) — half-open so back-to-back ranges never count a row twice
+  if (filter.scheduledFrom || filter.scheduledBefore) {
+    conditions.push({
+      scheduledAt: {
+        ...(filter.scheduledFrom && { gte: filter.scheduledFrom }),
+        ...(filter.scheduledBefore && { lt: filter.scheduledBefore }),
+      },
+    });
+  }
   // one condition per term — every word must hit at least one of the three fields
   for (const term of filter.searchTerms ?? []) {
     conditions.push({
@@ -111,7 +124,7 @@ export const reservationRepository = {
    * with restaurant and customer joined.
    *
    * @param {object} options
-   * @param {ReservationListFilter} options.filter - Scope, status and search filters
+   * @param {ReservationListFilter} options.filter - Scope, status, search and scheduledAt range filters
    * @param {SortDirection} options.direction - Sort direction for both scheduledAt and the id tiebreak
    * @param {number} options.take - Max rows to return (callers pass page size + 1 to detect a next page)
    * @param {ReservationKeyset} [options.after] - Position of the last row already seen; omit for the first page
@@ -145,7 +158,7 @@ export const reservationRepository = {
   /**
    * Counts reservations matching [filter] — the same filter as findPage, ignoring any cursor.
    *
-   * @param {ReservationListFilter} filter - Scope, status and search filters
+   * @param {ReservationListFilter} filter - Scope, status, search and scheduledAt range filters
    * @returns {Promise<number>} Count of matching reservations
    */
   async countMatching(filter: ReservationListFilter): Promise<number> {

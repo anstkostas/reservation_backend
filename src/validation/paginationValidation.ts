@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { PAGINATION, RESERVATION_VIEWS, type ReservationView } from "@/constants/index.js";
+import {
+  HISTORY_STATUS_FILTERS,
+  PAGINATION,
+  RESERVATION_VIEWS,
+  type HistoryStatusFilter,
+  type ReservationView,
+} from "@/constants/index.js";
 import { decodeCursor } from "@/utils/index.js";
 
 // query strings arrive as text — coerce, then bound to 1..MAX_LIMIT
@@ -33,9 +39,17 @@ const restaurantCursorSchema = z.object({
   id: z.uuid(),
 });
 
+// ISO datetime string → Date (used by cursors and the owner's from/to range)
+const isoDateParam = z.iso.datetime().transform((iso) => new Date(iso));
+
 const reservationCursorSchema = z.object({
-  view: z.enum([RESERVATION_VIEWS.UPCOMING, RESERVATION_VIEWS.HISTORY, RESERVATION_VIEWS.ALL]),
-  scheduledAt: z.iso.datetime().transform((iso) => new Date(iso)),
+  view: z.enum([
+    RESERVATION_VIEWS.UPCOMING,
+    RESERVATION_VIEWS.HISTORY,
+    RESERVATION_VIEWS.ALL,
+    RESERVATION_VIEWS.TO_RESOLVE,
+  ]),
+  scheduledAt: isoDateParam,
   id: z.uuid(),
 });
 
@@ -44,8 +58,18 @@ export const listRestaurantsQuerySchema = z.object({
   cursor: cursorParam(restaurantCursorSchema).optional(),
 });
 
-const reservationViewParam = z
+const customerViewParam = z
   .enum([RESERVATION_VIEWS.UPCOMING, RESERVATION_VIEWS.HISTORY, RESERVATION_VIEWS.ALL])
+  .default(RESERVATION_VIEWS.ALL);
+
+// to-resolve is an owner-only view: customers cannot resolve reservations
+const ownerViewParam = z
+  .enum([
+    RESERVATION_VIEWS.UPCOMING,
+    RESERVATION_VIEWS.HISTORY,
+    RESERVATION_VIEWS.ALL,
+    RESERVATION_VIEWS.TO_RESOLVE,
+  ])
   .default(RESERVATION_VIEWS.ALL);
 
 const cursorMatchesView = (
@@ -58,9 +82,32 @@ const cursorMatchesView = (
   }
 };
 
+const ownerFiltersAreConsistent = (
+  query: { view: ReservationView; from?: Date; to?: Date; status?: HistoryStatusFilter },
+  ctx: z.RefinementCtx
+): void => {
+  if (query.from && query.to && query.from.getTime() >= query.to.getTime()) {
+    ctx.addIssue({ code: "custom", path: ["to"], message: "to must be after from" });
+  }
+  // to-resolve already defines its own time window; a user range on top would be ambiguous
+  if (query.view === RESERVATION_VIEWS.TO_RESOLVE) {
+    const message = "from/to cannot be combined with view to-resolve";
+    if (query.from) ctx.addIssue({ code: "custom", path: ["from"], message });
+    if (query.to) ctx.addIssue({ code: "custom", path: ["to"], message });
+  }
+  // every specific status is non-active, so it only makes sense inside the History tab
+  if (query.status && query.view !== RESERVATION_VIEWS.HISTORY) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["status"],
+      message: "status is only allowed with view history",
+    });
+  }
+};
+
 export const listCustomerReservationsQuerySchema = z
   .object({
-    view: reservationViewParam,
+    view: customerViewParam,
     limit: limitParam,
     cursor: cursorParam(reservationCursorSchema).optional(),
   })
@@ -68,7 +115,7 @@ export const listCustomerReservationsQuerySchema = z
 
 export const listOwnerReservationsQuerySchema = z
   .object({
-    view: reservationViewParam,
+    view: ownerViewParam,
     limit: limitParam,
     cursor: cursorParam(reservationCursorSchema).optional(),
     search: z
@@ -79,8 +126,20 @@ export const listOwnerReservationsQuerySchema = z
       .transform((term) => term || undefined)
       // outermost, so Zod 4 infers an optional key (`search?:`), not a required `string | undefined`
       .optional(),
+    /** Inclusive lower bound on scheduledAt. */
+    from: isoDateParam.optional(),
+    /** Exclusive upper bound on scheduledAt. */
+    to: isoDateParam.optional(),
+    status: z
+      .enum([
+        HISTORY_STATUS_FILTERS.COMPLETED,
+        HISTORY_STATUS_FILTERS.NO_SHOW,
+        HISTORY_STATUS_FILTERS.CANCELED,
+      ])
+      .optional(),
   })
-  .superRefine(cursorMatchesView);
+  .superRefine(cursorMatchesView)
+  .superRefine(ownerFiltersAreConsistent);
 
 export type ListRestaurantsQuery = z.infer<typeof listRestaurantsQuerySchema>;
 export type ListCustomerReservationsQuery = z.infer<typeof listCustomerReservationsQuerySchema>;

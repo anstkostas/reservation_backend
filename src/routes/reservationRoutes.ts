@@ -392,8 +392,11 @@ router.post(
  *     description: |
  *       Returns one page of reservations for the restaurant owned by the authenticated user. Only owners can access this endpoint.
  *       `view` selects the tab (`upcoming` = status active, soonest first; `history` = every other status, newest first;
- *       `all` = no status filter, newest first). `search` filters by customer: every whitespace-separated word must match
- *       the customer's first name, last name or email (case-insensitive). `meta.total` reflects `view` + `search`.
+ *       `all` = no status filter, newest first; `to-resolve` = active and inside the owner's resolve window right now,
+ *       i.e. `now − 24h < scheduledAt ≤ now`, oldest first). `search` filters by customer: every whitespace-separated word must match
+ *       the customer's first name, last name or email (case-insensitive). `from` / `to` narrow by `scheduledAt`
+ *       (`from` inclusive, `to` exclusive; either may be omitted; not with `to-resolve`). `status` narrows `history`
+ *       to one outcome. `meta.total` reflects every filter.
  *     tags:
  *       - Reservations
  *     security:
@@ -403,7 +406,7 @@ router.post(
  *         name: view
  *         schema:
  *           type: string
- *           enum: [upcoming, history, all]
+ *           enum: [upcoming, history, all, to-resolve]
  *           default: all
  *       - in: query
  *         name: search
@@ -411,6 +414,24 @@ router.post(
  *           type: string
  *           maxLength: 100
  *         description: Customer search; trimmed, empty is ignored
+ *       - in: query
+ *         name: from
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *         description: Inclusive lower bound on `scheduledAt` (ISO datetime, e.g. `2026-12-10T22:00:00.000Z`). Not allowed with `view=to-resolve`.
+ *       - in: query
+ *         name: to
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *         description: Exclusive upper bound on `scheduledAt` (ISO datetime). Must be after `from`. Not allowed with `view=to-resolve`.
+ *       - in: query
+ *         name: status
+ *         schema:
+ *           type: string
+ *           enum: [completed, no-show, canceled]
+ *         description: Only with `view=history` — show a single outcome. Omit for every non-active status.
  *       - in: query
  *         name: limit
  *         schema:
@@ -457,7 +478,7 @@ router.post(
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  *       400:
- *         description: Owner has no assigned restaurant, or validation error (invalid `view`, `search`, `limit` or `cursor`, or a cursor from a different `view`)
+ *         description: Owner has no assigned restaurant, or validation error (invalid `view`, `search`, `limit`, `cursor`, `from`, `to` or `status`; a cursor from a different `view`; `to` not after `from`; `from`/`to` with `view=to-resolve`; `status` without `view=history`)
  *         content:
  *           application/json:
  *             schema:

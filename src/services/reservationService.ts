@@ -1,5 +1,5 @@
 import { prisma } from "@/config/prismaClient.js";
-import { Prisma, Role } from "../generated/prisma/index.js";
+import { Prisma, Role, type ReservationStatus } from "../generated/prisma/index.js";
 import {
   restaurantRepository,
   reservationRepository,
@@ -20,6 +20,8 @@ import {
   RESERVATION_RESOLVE_GRACE_HOURS,
   RESOLVED_BY,
   ERROR_CODES,
+  HISTORY_STATUS_FILTERS,
+  type HistoryStatusFilter,
   type ReservationView,
 } from "@/constants/index.js";
 import type {
@@ -31,22 +33,59 @@ import type {
 } from "@/validation/index.js";
 import type { UserOutput } from "@/dtos/index.js";
 
-/** Maps a tab view to its status filter and sort direction (DOMAIN: upcoming = status active, soonest first). */
-function resolveView(view: ReservationView): {
+const RESOLVE_GRACE_MS = RESERVATION_RESOLVE_GRACE_HOURS * 60 * 60 * 1000;
+
+// the owner's History filter arrives hyphenated ("no-show"); Prisma stores no_show
+const HISTORY_STATUS_TO_PRISMA: Record<HistoryStatusFilter, ReservationStatus> = {
+  [HISTORY_STATUS_FILTERS.COMPLETED]: RESERVATION_STATUS.COMPLETED,
+  [HISTORY_STATUS_FILTERS.NO_SHOW]: RESERVATION_STATUS.NO_SHOW,
+  [HISTORY_STATUS_FILTERS.CANCELED]: RESERVATION_STATUS.CANCELED,
+};
+
+/**
+ * Maps a tab view to its status filter, time range and sort direction
+ * (DOMAIN: upcoming = status active, soonest first).
+ *
+ * @param {ReservationView} view - The requested tab view
+ * @param {Date} now - Current time; only `to-resolve` depends on it
+ * @returns The status filter, scheduledAt range and sort direction for that view
+ */
+function resolveView(
+  view: ReservationView,
+  now: Date
+): {
   statusFilter: Pick<ReservationListFilter, "status" | "excludeStatus">;
+  rangeFilter: Pick<ReservationListFilter, "scheduledFrom" | "scheduledBefore">;
   direction: SortDirection;
 } {
   switch (view) {
     case RESERVATION_VIEWS.UPCOMING:
-      return { statusFilter: { status: RESERVATION_STATUS.ACTIVE }, direction: "asc" };
+      return {
+        statusFilter: { status: RESERVATION_STATUS.ACTIVE },
+        rangeFilter: {},
+        direction: "asc",
+      };
     case RESERVATION_VIEWS.HISTORY:
-      return { statusFilter: { excludeStatus: RESERVATION_STATUS.ACTIVE }, direction: "desc" };
+      return {
+        statusFilter: { excludeStatus: RESERVATION_STATUS.ACTIVE },
+        rangeFilter: {},
+        direction: "desc",
+      };
     case RESERVATION_VIEWS.ALL:
-      return { statusFilter: {}, direction: "desc" };
+      return { statusFilter: {}, rangeFilter: {}, direction: "desc" };
+    case RESERVATION_VIEWS.TO_RESOLVE:
+      // owner's resolve window is [scheduledAt, scheduledAt + grace) → now − grace < scheduledAt ≤ now,
+      // written as the repository's half-open [from, before): from = now − grace + 1ms, before = now + 1ms
+      return {
+        statusFilter: { status: RESERVATION_STATUS.ACTIVE },
+        rangeFilter: {
+          scheduledFrom: new Date(now.getTime() - RESOLVE_GRACE_MS + 1),
+          scheduledBefore: new Date(now.getTime() + 1),
+        },
+        direction: "asc",
+      };
   }
 }
-
-const RESOLVE_GRACE_MS = RESERVATION_RESOLVE_GRACE_HOURS * 60 * 60 * 1000;
 
 /**
  * Whether an owner may still resolve a reservation: inside [scheduledAt, scheduledAt + grace).
@@ -62,20 +101,31 @@ function isWithinResolveWindow(scheduledAt: Date, now: Date): boolean {
   return now.getTime() >= start && now.getTime() < start + RESOLVE_GRACE_MS;
 }
 
+/** What the caller fixes before the view is applied: owner/customer scope plus optional user filters. */
+type ReservationPageScope = Pick<
+  ReservationListFilter,
+  "restaurantId" | "customerId" | "searchTerms" | "scheduledFrom" | "scheduledBefore" | "status"
+>;
+
 /**
  * Fetches one keyset page of reservations inside [scope] for the requested tab view, plus the
  * matching total. Shared tail of the owner and customer list methods (role checks stay in the callers).
  *
- * @param {Pick<ReservationListFilter, "restaurantId" | "customerId" | "searchTerms">} scope - Who the list belongs to, plus optional search terms
- * @param {Pick<ListCustomerReservationsQuery, "view" | "limit" | "cursor">} query - Validated view, limit and decoded cursor
+ * @param {ReservationPageScope} scope - Who the list belongs to, plus optional search terms, user date range and status override
+ * @param {Pick<ListOwnerReservationsQuery, "view" | "limit" | "cursor">} query - Validated view, limit and decoded cursor
  * @returns {Promise<Paginated<ReservationOutput>>} Reservation DTOs plus page meta
  */
 async function fetchReservationPage(
-  scope: Pick<ReservationListFilter, "restaurantId" | "customerId" | "searchTerms">,
-  query: Pick<ListCustomerReservationsQuery, "view" | "limit" | "cursor">
+  scope: ReservationPageScope,
+  query: Pick<ListOwnerReservationsQuery, "view" | "limit" | "cursor">
 ): Promise<Paginated<ReservationOutput>> {
-  const { statusFilter, direction } = resolveView(query.view);
-  const filter: ReservationListFilter = { ...scope, ...statusFilter };
+  // taken once per request so the to-resolve window is consistent between page and total
+  const now = new Date();
+  const { statusFilter, rangeFilter, direction } = resolveView(query.view, now);
+  // a specific status (History filter) replaces the view's "not active" rule — it is already non-active
+  const viewStatus = scope.status ? {} : statusFilter;
+  // validation keeps a user range and to-resolve apart, so at most one of the two sets the range
+  const filter: ReservationListFilter = { ...scope, ...viewStatus, ...rangeFilter };
 
   // two independent reads, no transaction: total may drift by a row under concurrent writes — acceptable for a label
   const [rows, total] = await Promise.all([
@@ -436,10 +486,11 @@ export const reservationService = {
   },
 
   /**
-   * Lists one page of reservations for a restaurant owner, filtered by tab view and optional customer search.
+   * Lists one page of reservations for a restaurant owner, filtered by tab view, optional customer
+   * search, optional scheduledAt range ([from, to)) and an optional History status.
    *
    * @param {UserOutput} user - The authenticated owner from req.user
-   * @param {ListOwnerReservationsQuery} query - Validated view, limit, decoded cursor and search term
+   * @param {ListOwnerReservationsQuery} query - Validated view, limit, decoded cursor, search, from/to and status
    * @returns {Promise<Paginated<ReservationOutput>>} Reservation DTOs plus page meta
    * @throws {ForbiddenError} If the user is not an owner
    * @throws {ValidationError} If the owner has no assigned restaurant
@@ -468,6 +519,10 @@ export const reservationService = {
         restaurantId: restaurant.id,
         // "john smi" → ["john", "smi"]; the schema already trimmed it, so no empty terms
         searchTerms: query.search?.split(/\s+/),
+        scheduledFrom: query.from,
+        scheduledBefore: query.to,
+        // validation allows status only with view=history
+        status: query.status && HISTORY_STATUS_TO_PRISMA[query.status],
       },
       query
     );

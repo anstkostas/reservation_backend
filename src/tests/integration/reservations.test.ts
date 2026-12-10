@@ -14,6 +14,9 @@
  *   contract order (incl. a scheduledAt tie), view=upcoming (active incl. past, ASC) / history
  *   (non-active, DESC) / all (DESC), owner search "john smi" + total, search combined with view,
  *   customer search stripped, cross-view cursor / garbage cursor / limit=101 → 400 VALIDATION_ERROR,
+ *   owner view=to-resolve (window now − 24h < scheduledAt ≤ now, active only, oldest first, total),
+ *   owner from/to ([from, to), total, combined with search, cursor walk), history status=no-show,
+ *   to-resolve + from → 400,
  *   PUT /:id 200 happy path (update scheduledAt), PUT /:id 400 empty body (Zod refine),
  *   PUT /:id 400 non-active reservation, PUT /:id 403 cross-user update,
  *   PUT /:id 403 owner role rejected, PUT /:id 401 no auth, PUT /:id 404 not found,
@@ -997,6 +1000,109 @@ describe("GET list routes — cursor pagination, view, search", () => {
       expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
       expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
       expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["limit"]);
+    });
+
+    // Oracle: plan D5 + DOMAIN.md resolve window — active and now − 24h < scheduledAt ≤ now, oldest first.
+    it("view=to-resolve: only active rows inside the owner's resolve window now, oldest first", async () => {
+      const HOUR_MS = 60 * 60 * 1000;
+      const now = Date.now();
+      const seedRelative = async (
+        offsetMs: number,
+        status: "active" | "completed"
+      ): Promise<string> =>
+        (
+          await testSeeds.createReservation({
+            restaurantId,
+            customerId: john.id,
+            scheduledAt: new Date(now + offsetMs),
+            status,
+          })
+        ).id;
+      const oneHourAgo = await seedRelative(-HOUR_MS, "active");
+      const almostDayAgo = await seedRelative(-(24 * HOUR_MS - 60 * 1000), "active");
+      const extraIds = [
+        oneHourAgo,
+        almostDayAgo,
+        await seedRelative(-25 * HOUR_MS, "active"),
+        await seedRelative(HOUR_MS, "active"),
+        await seedRelative(-HOUR_MS, "completed"),
+      ];
+
+      try {
+        const res = await getList("owner-reservations", ownerToken, { view: "to-resolve" });
+
+        expect(res.status).toBe(HTTP_STATUS.OK);
+        const body = res.body as ListBody;
+        // the shared rows are in 2020 / 2030, far outside the window
+        expect(body.data.map((row) => row.id)).toEqual([almostDayAgo, oneHourAgo]);
+        expect(body.meta.total).toBe(2);
+      } finally {
+        // shared beforeAll data is reused by the other tests — remove only what this test added
+        await testPrisma.reservation.deleteMany({ where: { id: { in: extraIds } } });
+      }
+    });
+
+    // Oracle: plan D3 — from inclusive, to exclusive.
+    it("view=upcoming with from/to: only active rows in [from, to), total matches", async () => {
+      const res = await getList("owner-reservations", ownerToken, {
+        view: "upcoming",
+        from: new Date(BASE.getTime() + DAY_MS).toISOString(),
+        // maryActive sits exactly at BASE + 3d — excluded because `to` is exclusive
+        to: new Date(BASE.getTime() + 3 * DAY_MS).toISOString(),
+      });
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      const body = res.body as ListBody;
+      expect(body.data.map((row) => row.id)).toEqual(johnTiesAsc());
+      expect(body.meta.total).toBe(2);
+    });
+
+    // Oracle: plan D8 — status narrows History to one outcome.
+    it("view=history&status=no-show: only no-show rows, total matches", async () => {
+      const res = await getList("owner-reservations", ownerToken, {
+        view: "history",
+        status: "no-show",
+      });
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      const body = res.body as ListBody;
+      expect(body.data.map((row) => row.id)).toEqual([r.maryNoShow]);
+      expect(body.data[0].status).toBe("no-show");
+      expect(body.meta.total).toBe(1);
+    });
+
+    it("search combines with from/to — both applied", async () => {
+      const res = await getList("owner-reservations", ownerToken, {
+        search: "mary",
+        from: BASE.toISOString(),
+        to: new Date(BASE.getTime() + 5 * DAY_MS).toISOString(),
+      });
+
+      const body = res.body as ListBody;
+      // maryCompleted (BASE − 1d) and maryPastActive (2020) fall outside the range
+      expect(body.data.map((row) => row.id)).toEqual([r.maryNoShow, r.maryActive]);
+      expect(body.meta.total).toBe(2);
+    });
+
+    it("view=to-resolve combined with from → 400 VALIDATION_ERROR", async () => {
+      const res = await getList("owner-reservations", ownerToken, {
+        view: "to-resolve",
+        from: BASE.toISOString(),
+      });
+
+      expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+      expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["from"]);
+    });
+
+    it("from/to walked with limit=2 returns every in-range row exactly once, newest first", async () => {
+      const ids = await walkIds("owner-reservations", ownerToken, {
+        limit: 2,
+        from: BASE.toISOString(),
+        to: new Date(BASE.getTime() + 5 * DAY_MS).toISOString(),
+      });
+
+      expect(ids).toEqual([r.maryNoShow, r.maryActive, r.johnCanceled, ...johnTiesAsc().reverse()]);
     });
   });
 

@@ -5,7 +5,8 @@
  *   tx read, holds a FOR UPDATE row lock inside a tx, null inside a tx); findPage (restaurantId / customerId / status / excludeStatus filters, no filter,
  *   scheduledAt desc + asc order, take, tie test — identical scheduledAt paged with take 2 returns
  *   every row exactly once in both directions, searchTerms — every word must hit firstname / lastname /
- *   email case-insensitively, joined restaurant + customer projection without password/role);
+ *   email case-insensitively, scheduledFrom inclusive / scheduledBefore exclusive (each alone too,
+ *   countMatching applies the same range), joined restaurant + customer projection without password/role);
  *   countMatching (scope, status / excludeStatus, searchTerms combined); update (persists,
  *   null on unknown id, rethrows out-of-range people, tx rollback); delete (removes, null on
  *   unknown id, rethrows malformed id, tx rollback); countActiveBySlot (active rows at the exact slot regardless of people, ignores non-active
@@ -474,6 +475,53 @@ describe("reservationRepository integration tests", () => {
         const ids = await pageIds({ restaurantId: restaurant.id, searchTerms: ["smith"] });
 
         expect(ids.sort()).toEqual([johnSmithRes.id, marySmithersRes.id].sort());
+      });
+    });
+
+    // Oracle: reservation-list-filters plan D3 — scheduledFrom inclusive, scheduledBefore exclusive.
+    describe("scheduledFrom / scheduledBefore", () => {
+      const FROM = SLOT;
+      const BEFORE = at(SLOT, 24 * HOUR_MS);
+      let justBefore: Reservation;
+      let atFrom: Reservation;
+      let inside: Reservation;
+      let justInsideBefore: Reservation;
+      let atBefore: Reservation;
+
+      beforeEach(async () => {
+        const seed = (scheduledAt: Date): Promise<Reservation> =>
+          seedReservation({ restaurantId: restaurant.id, customerId: customer.id, scheduledAt });
+        justBefore = await seed(at(FROM, -MINUTE_MS));
+        atFrom = await seed(FROM);
+        inside = await seed(at(FROM, 6 * HOUR_MS));
+        justInsideBefore = await seed(at(BEFORE, -MINUTE_MS));
+        atBefore = await seed(BEFORE);
+      });
+
+      it("includes a row exactly at scheduledFrom and excludes one exactly at scheduledBefore", async () => {
+        const filter = {
+          restaurantId: restaurant.id,
+          scheduledFrom: FROM,
+          scheduledBefore: BEFORE,
+        };
+
+        const ids = await pageIds(filter, "asc");
+
+        expect(ids).toEqual([atFrom.id, inside.id, justInsideBefore.id]);
+        // total must apply the same range as the page
+        expect(await reservationRepository.countMatching(filter)).toBe(3);
+      });
+
+      it("only scheduledFrom → open-ended upper side", async () => {
+        const ids = await pageIds({ restaurantId: restaurant.id, scheduledFrom: FROM }, "asc");
+
+        expect(ids).toEqual([atFrom.id, inside.id, justInsideBefore.id, atBefore.id]);
+      });
+
+      it("only scheduledBefore → open-ended lower side", async () => {
+        const ids = await pageIds({ restaurantId: restaurant.id, scheduledBefore: BEFORE }, "asc");
+
+        expect(ids).toEqual([justBefore.id, atFrom.id, inside.id, justInsideBefore.id]);
       });
     });
 

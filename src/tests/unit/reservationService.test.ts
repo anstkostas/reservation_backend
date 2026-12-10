@@ -15,7 +15,9 @@
  *         autoResolveStaleReservations — cutoff = now − 24h, resolvedAt = now, returns the count;
  *         listOwnerReservations — owner guard, owner-no-restaurant (both short-circuit before findPage),
  *           view → status filter + direction mapping, limit + 1 / cursor forwarding, search split into
- *           terms, countMatching uses the page's filter, nextCursor payload { view, scheduledAt, id };
+ *           terms, countMatching uses the page's filter, nextCursor payload { view, scheduledAt, id },
+ *           to-resolve window (now − 24h + 1ms … now + 1ms, active, asc), from/to → scheduledFrom/Before,
+ *           history status wire → Prisma mapping replaces excludeStatus;
  *         listCustomerReservations — customer guard, view mapping, limit + 1 / cursor forwarding,
  *           short page → hasMore false + null cursor.
  * Not yet covered: the numeric booking-window values (30-min minimum, ~2-month maximum) live in
@@ -760,6 +762,102 @@ describe("reservationService", () => {
       );
       expect(reservationRepository.countMatching).toHaveBeenCalledWith(expectedFilter);
     });
+
+    describe("to-resolve view", () => {
+      const now = new Date("2026-12-10T15:00:00.000Z");
+      const DAY_MS = 24 * 60 * 60 * 1000;
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(now);
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("filters active rows with now − 24h < scheduledAt ≤ now, oldest first", async () => {
+        // Oracle: plan D5 + DOMAIN.md resolve window [scheduledAt, scheduledAt + 24h)
+        //   → as the repository's [from, before): from = now − 24h + 1ms, before = now + 1ms.
+        vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
+        vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+        vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
+
+        await reservationService.listOwnerReservations(mockOwner, {
+          view: RESERVATION_VIEWS.TO_RESOLVE,
+          limit: 20,
+          search: undefined,
+        });
+
+        const expectedFilter = {
+          restaurantId,
+          status: RESERVATION_STATUS.ACTIVE,
+          scheduledFrom: new Date(now.getTime() - DAY_MS + 1),
+          scheduledBefore: new Date(now.getTime() + 1),
+        };
+        expect(reservationRepository.findPage).toHaveBeenCalledWith(
+          expect.objectContaining({ filter: expectedFilter, direction: "asc" })
+        );
+        expect(reservationRepository.countMatching).toHaveBeenCalledWith(expectedFilter);
+      });
+    });
+
+    it("passes the owner's from/to as an inclusive/exclusive scheduledAt range", async () => {
+      // Oracle: plan D3 — from inclusive, to exclusive; repository takes scheduledFrom / scheduledBefore.
+      vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
+      vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+      vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
+      const from = new Date("2026-12-10T22:00:00.000Z");
+      const to = new Date("2026-12-11T22:00:00.000Z");
+
+      await reservationService.listOwnerReservations(mockOwner, {
+        view: RESERVATION_VIEWS.UPCOMING,
+        limit: 20,
+        search: undefined,
+        from,
+        to,
+      });
+
+      const expectedFilter = {
+        restaurantId,
+        status: RESERVATION_STATUS.ACTIVE,
+        scheduledFrom: from,
+        scheduledBefore: to,
+      };
+      expect(reservationRepository.findPage).toHaveBeenCalledWith(
+        expect.objectContaining({ filter: expectedFilter, direction: "asc" })
+      );
+      expect(reservationRepository.countMatching).toHaveBeenCalledWith(expectedFilter);
+    });
+
+    it.each([
+      ["no-show", RESERVATION_STATUS.NO_SHOW],
+      ["completed", RESERVATION_STATUS.COMPLETED],
+      ["canceled", RESERVATION_STATUS.CANCELED],
+    ] as const)(
+      "history + status=%s → repository gets status %s and no excludeStatus",
+      async (wireStatus, prismaStatus) => {
+        // Oracle: plan D8 + DOMAIN.md hyphen trap ("no-show" on the wire, no_show in Prisma).
+        vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
+        vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+        vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
+
+        await reservationService.listOwnerReservations(mockOwner, {
+          view: RESERVATION_VIEWS.HISTORY,
+          limit: 20,
+          search: undefined,
+          status: wireStatus,
+        });
+
+        const pageFilter = vi.mocked(reservationRepository.findPage).mock.calls[0][0].filter;
+        expect(pageFilter.status).toBe(prismaStatus);
+        expect(pageFilter.excludeStatus).toBeUndefined();
+        expect(reservationRepository.findPage).toHaveBeenCalledWith(
+          expect.objectContaining({ direction: "desc" })
+        );
+        expect(reservationRepository.countMatching).toHaveBeenCalledWith(pageFilter);
+      }
+    );
 
     it("returns limit DTOs, total, and a cursor for the last returned row tagged with the view", async () => {
       vi.mocked(restaurantRepository.findByOwnerId).mockResolvedValue(mockRestaurant);
