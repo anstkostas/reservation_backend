@@ -6,7 +6,8 @@
  *   duplicate-name tie paging returns every row exactly once); count (baseline + seeded rows);
  *   findPageLocalized / findByIdLocalized (el → the 1 matching row, en → 0 rows because English
  *   lives on the canonical column, no translation → [], unknown id → null); findUnowned (only
- *   ownerId null); findByOwnerId (found, null, tx); findByOwnerIdWithTranslations (ALL rows
+ *   ownerId null); findBookedByCustomer (each restaurant once, name order, canceled counts,
+ *   no bookings → [], another customer's bookings excluded); findByOwnerId (found, null, tx); findByOwnerIdWithTranslations (ALL rows
  *   unfiltered, null, tx); update (persists scalars + leaves others unchanged, null on unknown
  *   id, rethrows an out-of-range capacity error, tx rollback, ignores an owner relation write carried
  *   in a wider object); upsertTranslation (creates when absent, updates in place when present — still
@@ -78,8 +79,12 @@ describe("restaurantRepository integration tests", () => {
     emailStamp = Date.now();
   });
 
-  // Restaurants first (translations cascade with them; ownerId references users), then users.
+  // Reservations first (they don't cascade and reference both), then restaurants (translations
+  // cascade with them; ownerId references users), then users.
   afterEach(async () => {
+    await testPrisma.reservation.deleteMany({
+      where: { restaurantId: { in: createdRestaurantIds } },
+    });
     await testPrisma.restaurant.deleteMany({ where: { id: { in: createdRestaurantIds } } });
     await testPrisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
     createdRestaurantIds.length = 0;
@@ -280,6 +285,76 @@ describe("restaurantRepository integration tests", () => {
       expect(ids).toContain(unowned.id);
       expect(ids).not.toContain(owned.id);
       expect(result.every((r) => r.ownerId === null)).toBe(true);
+    });
+  });
+
+  describe("findBookedByCustomer", () => {
+    /** Seeds a customer-role user and tracks it for cleanup. */
+    async function seedCustomer(): Promise<User> {
+      const user = await testSeeds.createUser({ email: nextEmail(), role: Role.customer });
+      createdUserIds.push(user.id);
+      return user;
+    }
+
+    /** Seeds a named restaurant and tracks it for cleanup. */
+    async function seedNamedRestaurant(name: string): Promise<Restaurant> {
+      const restaurant = await testSeeds.createRestaurant({ name });
+      createdRestaurantIds.push(restaurant.id);
+      return restaurant;
+    }
+
+    it("lists each booked restaurant once, sorted by name, canceled bookings included", async () => {
+      // Oracle: plan D13 + Phase 2.5 — any status counts, each restaurant once, name A→Z.
+      const customer = await seedCustomer();
+      const beta = await seedNamedRestaurant("Booked Beta");
+      const alpha = await seedNamedRestaurant("Booked Alpha");
+      await testSeeds.createReservation({ restaurantId: beta.id, customerId: customer.id });
+      await testSeeds.createReservation({ restaurantId: alpha.id, customerId: customer.id });
+      await testSeeds.createReservation({
+        restaurantId: alpha.id,
+        customerId: customer.id,
+        status: "canceled",
+      });
+
+      const result = await restaurantRepository.findBookedByCustomer(customer.id);
+
+      expect(result).toEqual([
+        { id: alpha.id, name: "Booked Alpha" },
+        { id: beta.id, name: "Booked Beta" },
+      ]);
+    });
+
+    it("counts a restaurant booked only through a canceled reservation", async () => {
+      const customer = await seedCustomer();
+      const restaurant = await seedNamedRestaurant("Canceled Only");
+      await testSeeds.createReservation({
+        restaurantId: restaurant.id,
+        customerId: customer.id,
+        status: "canceled",
+      });
+
+      const result = await restaurantRepository.findBookedByCustomer(customer.id);
+
+      expect(result).toEqual([{ id: restaurant.id, name: "Canceled Only" }]);
+    });
+
+    it("returns [] for a customer with no bookings", async () => {
+      const customer = await seedCustomer();
+
+      expect(await restaurantRepository.findBookedByCustomer(customer.id)).toEqual([]);
+    });
+
+    it("does not list restaurants only another customer booked", async () => {
+      const customer = await seedCustomer();
+      const otherCustomer = await seedCustomer();
+      const mine = await seedNamedRestaurant("Mine");
+      const theirs = await seedNamedRestaurant("Theirs");
+      await testSeeds.createReservation({ restaurantId: mine.id, customerId: customer.id });
+      await testSeeds.createReservation({ restaurantId: theirs.id, customerId: otherCustomer.id });
+
+      const result = await restaurantRepository.findBookedByCustomer(customer.id);
+
+      expect(result).toEqual([{ id: mine.id, name: "Mine" }]);
     });
   });
 

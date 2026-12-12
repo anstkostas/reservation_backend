@@ -19,7 +19,8 @@
  *           to-resolve window (now − 24h + 1ms … now + 1ms, active, asc), from/to → scheduledFrom/Before,
  *           history status wire → Prisma mapping replaces excludeStatus;
  *         listCustomerReservations — customer guard, view mapping, limit + 1 / cursor forwarding,
- *           short page → hasMore false + null cursor.
+ *           short page → hasMore false + null cursor, restaurantId narrows page + total;
+ *         listCustomerRestaurants — customer guard (short-circuits the repository), { id, name } mapping.
  * Not yet covered: the numeric booking-window values (30-min minimum, ~2-month maximum) live in
  *           validateReservationDateTime (util) and the 4-hour window in findActiveByCustomerInWindow
  *           (repository) — both mocked here, assert those in their own files; the defensive
@@ -46,6 +47,7 @@ vi.mock("../../repositories/index.js", () => ({
   restaurantRepository: {
     findById: vi.fn(),
     findByOwnerId: vi.fn(),
+    findBookedByCustomer: vi.fn(),
   },
   reservationRepository: {
     findById: vi.fn(),
@@ -937,6 +939,53 @@ describe("reservationService", () => {
       expect(page.items).toHaveLength(1);
       expect(page.items[0].customerId).toBe(customerId);
       expect(page.meta).toEqual({ hasMore: false, nextCursor: null, total: 1 });
+    });
+
+    it("narrows page and total to restaurantId while keeping the customer scope", async () => {
+      // Oracle: plan Phase 2.1 — restaurant filter on top of the customer's own list.
+      vi.mocked(reservationRepository.findPage).mockResolvedValue([]);
+      vi.mocked(reservationRepository.countMatching).mockResolvedValue(0);
+
+      await reservationService.listCustomerReservations(mockCustomer, {
+        view: RESERVATION_VIEWS.UPCOMING,
+        limit: 20,
+        restaurantId,
+      });
+
+      const expectedFilter = { customerId, restaurantId, status: RESERVATION_STATUS.ACTIVE };
+      expect(reservationRepository.findPage).toHaveBeenCalledWith(
+        expect.objectContaining({ filter: expectedFilter })
+      );
+      expect(reservationRepository.countMatching).toHaveBeenCalledWith(expectedFilter);
+    });
+  });
+
+  describe("listCustomerRestaurants", () => {
+    it("throws ForbiddenError with RESERVATION_CUSTOMER_ONLY when the user is not a customer", async () => {
+      // Oracle: plan Phase 2.3 — same customer-role guard as listCustomerReservations.
+      const thrown = await reservationService
+        .listCustomerRestaurants(mockOwner)
+        .catch((e: unknown) => e);
+
+      expect(thrown).toBeInstanceOf(ForbiddenError);
+      expect((thrown as ForbiddenError).code).toBe(ERROR_CODES.RESERVATION_CUSTOMER_ONLY);
+      expect(restaurantRepository.findBookedByCustomer).not.toHaveBeenCalled();
+    });
+
+    it("returns the customer's booked restaurants as { id, name } in repository order", async () => {
+      // Oracle: plan D13 — response items are [{ id, name }].
+      vi.mocked(restaurantRepository.findBookedByCustomer).mockResolvedValue([
+        { id: "restaurant-a", name: "Alpha" },
+        { id: "restaurant-b", name: "Beta" },
+      ]);
+
+      const restaurants = await reservationService.listCustomerRestaurants(mockCustomer);
+
+      expect(restaurantRepository.findBookedByCustomer).toHaveBeenCalledWith(customerId);
+      expect(restaurants).toEqual([
+        { id: "restaurant-a", name: "Alpha" },
+        { id: "restaurant-b", name: "Beta" },
+      ]);
     });
   });
 });

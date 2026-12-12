@@ -110,6 +110,8 @@ export const listCustomerReservationsQuerySchema = z
     view: customerViewParam,
     limit: limitParam,
     cursor: cursorParam(reservationCursorSchema).optional(),
+    /** Only this restaurant's bookings; a restaurant never booked gives an empty page. */
+    restaurantId: z.uuid("restaurantId must be a valid UUID").optional(),
   })
   .superRefine(cursorMatchesView);
 

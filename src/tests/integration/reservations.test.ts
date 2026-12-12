@@ -1,6 +1,6 @@
 /**
  * Integration tests for reservation routes (POST /create, GET /my-reservations,
- * PUT /:id, DELETE /:id, POST /:id/resolve, GET /owner-reservations).
+ * GET /my-reservations/restaurants, PUT /:id, DELETE /:id, POST /:id/resolve, GET /owner-reservations).
  * Type: integration (real I/O — supertest + test DB).
  * Covers: POST /create 201 happy path, POST /create 401 no auth, POST /create 403 wrong role,
  *   POST /create 404 restaurant not found, POST /create 400 within 4h of existing reservation,
@@ -17,6 +17,9 @@
  *   owner view=to-resolve (window now − 24h < scheduledAt ≤ now, active only, oldest first, total),
  *   owner from/to ([from, to), total, combined with search, cursor walk), history status=no-show,
  *   to-resolve + from → 400,
+ *   GET /my-reservations/restaurants 200 (each booked restaurant once, name order, canceled counts,
+ *   other customer's excluded) / 200 [] / 403 owner / 401 no auth, GET /my-reservations?restaurantId
+ *   (only that restaurant's rows + total, never-booked → empty page, not-a-uuid → 400),
  *   PUT /:id 200 happy path (update scheduledAt), PUT /:id 400 empty body (Zod refine),
  *   PUT /:id 400 non-active reservation, PUT /:id 403 cross-user update,
  *   PUT /:id 403 owner role rejected, PUT /:id 401 no auth, PUT /:id 404 not found,
@@ -1143,6 +1146,150 @@ describe("GET list routes — cursor pagination, view, search", () => {
       expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
       expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
       expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["cursor"]);
+    });
+  });
+});
+
+describe("Customer restaurant filter — GET /my-reservations/restaurants and ?restaurantId", () => {
+  // Oracle: plan D13 + Phase 2.5. Rows are seeded directly, so fixed future instants are fine.
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const BASE = new Date(Date.UTC(2030, 5, 1, 19, 0, 0));
+
+  let customer: { id: string };
+  let otherCustomer: { id: string };
+  let lonelyCustomer: { id: string };
+  let filterOwner: { id: string };
+  let customerToken: string;
+  let lonelyToken: string;
+  let filterOwnerToken: string;
+  const restaurants: Record<"alpha" | "beta" | "gamma", { id: string; name: string }> = {
+    alpha: { id: "", name: "Filter Alpha" },
+    beta: { id: "", name: "Filter Beta" },
+    gamma: { id: "", name: "Filter Gamma" },
+  };
+  const alphaRowIds: string[] = [];
+
+  beforeAll(async () => {
+    customer = await testSeeds.createUser({ email: "rf-cust@res-test.com", role: "customer" });
+    otherCustomer = await testSeeds.createUser({
+      email: "rf-other@res-test.com",
+      role: "customer",
+    });
+    lonelyCustomer = await testSeeds.createUser({
+      email: "rf-lone@res-test.com",
+      role: "customer",
+    });
+    filterOwner = await testSeeds.createUser({ email: "rf-owner@res-test.com", role: "owner" });
+    customerToken = makeJwt(customer.id, "customer");
+    lonelyToken = makeJwt(lonelyCustomer.id, "customer");
+    filterOwnerToken = makeJwt(filterOwner.id, "owner");
+
+    // Beta seeded before Alpha so a name-sorted result can't pass by insertion order
+    for (const key of ["beta", "alpha", "gamma"] as const) {
+      const created = await testSeeds.createRestaurant({ name: restaurants[key].name });
+      restaurants[key].id = created.id;
+    }
+
+    const book = async (
+      restaurantKey: keyof typeof restaurants,
+      customerId: string,
+      dayOffset: number,
+      status: "active" | "canceled" = "active"
+    ): Promise<string> =>
+      (
+        await testSeeds.createReservation({
+          restaurantId: restaurants[restaurantKey].id,
+          customerId,
+          scheduledAt: new Date(BASE.getTime() + dayOffset * DAY_MS),
+          status,
+        })
+      ).id;
+
+    // two bookings at Alpha (one canceled), one at Beta; Gamma only by another customer
+    alphaRowIds.push(await book("alpha", customer.id, 1));
+    alphaRowIds.push(await book("alpha", customer.id, 2, "canceled"));
+    await book("beta", customer.id, 3);
+    await book("gamma", otherCustomer.id, 4);
+  });
+
+  afterAll(async () => {
+    const restaurantIds = Object.values(restaurants).map((entry) => entry.id);
+    await testPrisma.reservation.deleteMany({ where: { restaurantId: { in: restaurantIds } } });
+    await testPrisma.restaurant.deleteMany({ where: { id: { in: restaurantIds } } });
+    await testPrisma.user.deleteMany({
+      where: { id: { in: [customer.id, otherCustomer.id, lonelyCustomer.id, filterOwner.id] } },
+    });
+  });
+
+  async function getAsCustomer(path: string, token: string, query: Record<string, string> = {}) {
+    return request(app)
+      .get(`/api/reservations/${path}`)
+      .query(query)
+      .set("Cookie", `${COOKIE_CONFIG.NAME}=${token}`);
+  }
+
+  describe("GET /my-reservations/restaurants", () => {
+    it("200: each booked restaurant once, sorted by name, canceled booking counts, others' excluded", async () => {
+      const res = await getAsCustomer("my-reservations/restaurants", customerToken);
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data).toEqual([
+        { id: restaurants.alpha.id, name: "Filter Alpha" },
+        { id: restaurants.beta.id, name: "Filter Beta" },
+      ]);
+    });
+
+    it("200: [] for a customer with no bookings", async () => {
+      const res = await getAsCustomer("my-reservations/restaurants", lonelyToken);
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      expect(res.body.data).toEqual([]);
+    });
+
+    it("403 for an owner token", async () => {
+      const res = await getAsCustomer("my-reservations/restaurants", filterOwnerToken);
+
+      expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
+    });
+
+    it("401 without a cookie", async () => {
+      const res = await request(app).get("/api/reservations/my-reservations/restaurants");
+
+      expect(res.status).toBe(HTTP_STATUS.NOT_AUTHENTICATED);
+    });
+  });
+
+  describe("GET /my-reservations?restaurantId", () => {
+    it("returns only that restaurant's rows (canceled included in view=all), total matches", async () => {
+      const res = await getAsCustomer("my-reservations", customerToken, {
+        restaurantId: restaurants.alpha.id,
+      });
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      const ids = (res.body.data as { id: string }[]).map((row) => row.id);
+      expect([...ids].sort()).toEqual([...alphaRowIds].sort());
+      expect(res.body.meta.total).toBe(2);
+    });
+
+    it("a restaurant the customer never booked → 200 with an empty page", async () => {
+      const res = await getAsCustomer("my-reservations", customerToken, {
+        restaurantId: restaurants.gamma.id,
+      });
+
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      expect(res.body.data).toEqual([]);
+      expect(res.body.meta.total).toBe(0);
+    });
+
+    it("restaurantId=not-a-uuid → 400 VALIDATION_ERROR on field restaurantId", async () => {
+      const res = await getAsCustomer("my-reservations", customerToken, {
+        restaurantId: "not-a-uuid",
+      });
+
+      expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+      expect(res.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["restaurantId"]);
     });
   });
 });

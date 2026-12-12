@@ -7,9 +7,10 @@
  *   Owner filters (reservation-list-filters plan D3, D5, D6, D8): view also accepts to-resolve (owner only);
  *   from/to ISO datetimes, either optional, from < to else issue on "to"; to-resolve + from/to → issue;
  *   status ∈ completed|no-show|canceled and only with view=history, else issue on "status".
+ *   Customer filter (same plan, Phase 2): restaurantId optional uuid, else issue on "restaurantId".
  * Covers: defaults, limit bounds/type, valid cursor decoded to its payload (scheduledAt → Date), tampered
  *   and wrong-shape cursors, mismatched view, over-long cursor, search trim/blank/max, extra keys stripped,
- *   owner date range / to-resolve / history status refinements.
+ *   owner date range / to-resolve / history status refinements, customer restaurantId.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -170,6 +171,19 @@ describe("listCustomerReservationsQuerySchema", () => {
       view: "all",
       limit: 20,
     });
+  });
+
+  it("accepts a uuid restaurantId", () => {
+    expect(
+      listCustomerReservationsQuerySchema.parse({ restaurantId: RESTAURANT_ID }).restaurantId
+    ).toBe(RESTAURANT_ID);
+  });
+
+  it("rejects a non-uuid restaurantId on field restaurantId", () => {
+    const result = listCustomerReservationsQuerySchema.safeParse({ restaurantId: "not-a-uuid" });
+
+    expect(result.success).toBe(false);
+    expect(issueFields(result)).toEqual(["restaurantId"]);
   });
 });
 

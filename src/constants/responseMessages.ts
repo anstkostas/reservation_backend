@@ -12,6 +12,7 @@ export const RESPONSE_MESSAGES = {
     COMPLETED: "Reservation successfully updated as completed",
     NO_SHOW: "Reservation successfully updated as no-show",
     RETRIEVED: "Reservations retrieved successfully",
+    RESTAURANTS_RETRIEVED: "Booked restaurants retrieved successfully",
     NOT_FOUND: "Reservation not found",
     INVALID_STATUS_UPDATE: "Invalid status update",
     ALREADY_CANCELED: "Reservation is already canceled",

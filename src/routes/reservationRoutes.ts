@@ -123,6 +123,12 @@ router.post(
  *           type: string
  *           maxLength: 512
  *         description: Opaque cursor from a previous response's `meta.nextCursor`. Must come from the same `view`.
+ *       - in: query
+ *         name: restaurantId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: Only reservations at this restaurant. A restaurant the customer never booked returns an empty page, not an error.
  *     responses:
  *       200:
  *         description: Reservations retrieved successfully
@@ -144,7 +150,7 @@ router.post(
  *                 meta:
  *                   $ref: '#/components/schemas/PageMeta'
  *       400:
- *         description: Validation error (invalid `view`, `limit` or `cursor`, or a cursor from a different `view`)
+ *         description: Validation error (invalid `view`, `limit`, `cursor` or `restaurantId`, or a cursor from a different `view`)
  *         content:
  *           application/json:
  *             schema:
@@ -169,6 +175,62 @@ router.get(
   // after requireRole: a wrong-role caller must get 403, not a 400 about its query
   validate(listCustomerReservationsQuerySchema, "query"),
   reservationController.listCustomerReservations
+);
+
+/**
+ * @swagger
+ * /reservations/my-reservations/restaurants:
+ *   get:
+ *     summary: List the restaurants the authenticated customer has booked
+ *     description: |
+ *       Every restaurant the customer has at least one reservation at (any status, canceled included),
+ *       each listed once, sorted by name. Feeds the "filter by restaurant" dropdown. Not paginated.
+ *     tags:
+ *       - Reservations
+ *     security:
+ *       - cookieAuth: []
+ *     responses:
+ *       200:
+ *         description: Booked restaurants retrieved successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id:
+ *                         type: string
+ *                         format: uuid
+ *                       name:
+ *                         type: string
+ *                 message:
+ *                   type: string
+ *                   example: Booked restaurants retrieved successfully
+ *       401:
+ *         description: Unauthorized (missing/invalid JWT)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       403:
+ *         description: Forbidden (user is not a customer)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ */
+router.get(
+  "/my-reservations/restaurants",
+  requireAuth,
+  requireRole(Role.customer),
+  reservationController.listCustomerRestaurants
 );
 
 /**

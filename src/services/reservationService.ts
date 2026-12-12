@@ -7,8 +7,10 @@ import {
   type SortDirection,
 } from "@/repositories/index.js";
 import {
+  bookedRestaurantOutputDTO,
   paginatedOutputDTO,
   reservationOutputDTO,
+  type BookedRestaurantOutput,
   type Paginated,
   type ReservationOutput,
 } from "@/dtos/index.js";
@@ -532,7 +534,7 @@ export const reservationService = {
    * Lists one page of reservations for a customer, filtered by tab view.
    *
    * @param {UserOutput} customer - The authenticated customer from req.user
-   * @param {ListCustomerReservationsQuery} query - Validated view, limit and decoded cursor
+   * @param {ListCustomerReservationsQuery} query - Validated view, limit, decoded cursor and optional restaurantId
    * @returns {Promise<Paginated<ReservationOutput>>} Reservation DTOs plus page meta
    * @throws {ForbiddenError} If the user is not a customer
    */
@@ -547,6 +549,29 @@ export const reservationService = {
       );
     }
 
-    return fetchReservationPage({ customerId: customer.id }, query);
+    return fetchReservationPage(
+      { customerId: customer.id, restaurantId: query.restaurantId },
+      query
+    );
+  },
+
+  /**
+   * Lists every restaurant the customer has ever booked (any status), sorted by name,
+   * for the "filter by restaurant" dropdown. Not paginated.
+   *
+   * @param {UserOutput} customer - The authenticated customer from req.user
+   * @returns {Promise<BookedRestaurantOutput[]>} Booked restaurants' id and name
+   * @throws {ForbiddenError} If the user is not a customer
+   */
+  async listCustomerRestaurants(customer: UserOutput): Promise<BookedRestaurantOutput[]> {
+    if (customer.role !== Role.customer) {
+      throw new ForbiddenError(
+        "Only customers can view their reservations",
+        ERROR_CODES.RESERVATION_CUSTOMER_ONLY
+      );
+    }
+
+    const restaurants = await restaurantRepository.findBookedByCustomer(customer.id);
+    return restaurants.map(bookedRestaurantOutputDTO);
   },
 };

@@ -78,3 +78,20 @@ export function restaurantOutputDTO(
     ownerId: restaurant.ownerId,
   };
 }
+
+export interface BookedRestaurantOutput {
+  id: string;
+  name: string;
+}
+
+/**
+ * Shapes a restaurant for the customer's "filter by restaurant" dropdown: id and canonical name only.
+ *
+ * @param {Pick<Restaurant, "id" | "name">} restaurant - Restaurant id and name
+ * @returns {BookedRestaurantOutput}
+ */
+export function bookedRestaurantOutputDTO(
+  restaurant: Pick<Restaurant, "id" | "name">
+): BookedRestaurantOutput {
+  return { id: restaurant.id, name: restaurant.name };
+}

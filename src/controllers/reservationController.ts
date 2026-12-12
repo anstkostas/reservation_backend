@@ -113,4 +113,21 @@ export const reservationController = {
       next(err);
     }
   },
+
+  /**
+   * Lists the restaurants the authenticated customer has booked, for the restaurant filter.
+   */
+  async listCustomerRestaurants(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const restaurants = await reservationService.listCustomerRestaurants(getAuthUser(req));
+      sendResponse(
+        res,
+        restaurants,
+        HTTP_STATUS.OK,
+        RESPONSE_MESSAGES.RESERVATION.RESTAURANTS_RETRIEVED
+      );
+    } catch (err) {
+      next(err);
+    }
+  },
 };

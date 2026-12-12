@@ -111,6 +111,22 @@ export const restaurantRepository = {
   },
 
   /**
+   * Finds every restaurant a customer has booked at least once (any status, canceled included),
+   * each listed once, in (name, id) order.
+   *
+   * @param {string} customerId - Customer's user UUID
+   * @returns {Promise<Pick<Restaurant, "id" | "name">[]>} Booked restaurants' id and name
+   */
+  async findBookedByCustomer(customerId: string): Promise<Pick<Restaurant, "id" | "name">[]> {
+    return prisma.restaurant.findMany({
+      // "some" filters restaurants, not reservations, so each restaurant appears once
+      where: { reservations: { some: { customerId } } },
+      select: { id: true, name: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    });
+  },
+
+  /**
    * Finds the restaurant owned by a specific user.
    *
    * @param {string} ownerId - Owner's user UUID
