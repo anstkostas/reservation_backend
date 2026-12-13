@@ -15,7 +15,6 @@ const FEATURE_KEYS = [
   "wheelchair_access",
   "card_payment",
   "pet_friendly",
-  "vegetarian_options",
 ] as const;
 
 type TagKey = (typeof CUISINE_KEYS)[number] | (typeof FEATURE_KEYS)[number];
@@ -24,12 +23,12 @@ const TAGS_BY_RESTAURANT: Record<string, TagKey[]> = {
   "Ocean View Taverna": ["greek", "seafood", "sea_view", "outdoor_seating", "romantic", "card_payment"],
   "Mountain Grill": ["grill", "greek", "parking", "family_friendly", "pet_friendly"],
   "Urban Bistro": ["modern", "romantic", "card_payment", "wheelchair_access"],
-  "Garden Café": ["deli", "outdoor_seating", "pet_friendly", "vegetarian_options"],
+  "Garden Café": ["deli", "outdoor_seating", "pet_friendly"],
   "Sunset Deli": ["deli", "outdoor_seating", "family_friendly", "card_payment"],
   "The Steakhouse": ["grill", "romantic", "parking", "card_payment"],
-  "Pasta Palace": ["italian", "family_friendly", "vegetarian_options", "wheelchair_access", "card_payment"],
-  "Sushi Corner": ["asian", "seafood", "card_payment", "vegetarian_options"],
-  "Vegan Delight": ["vegetarian", "vegetarian_options", "wheelchair_access", "pet_friendly"],
+  "Pasta Palace": ["italian", "family_friendly", "wheelchair_access", "card_payment"],
+  "Sushi Corner": ["asian", "seafood", "card_payment"],
+  "Vegan Delight": ["vegetarian", "wheelchair_access", "pet_friendly"],
   "Mediterraneo": ["greek", "italian", "live_music", "outdoor_seating", "parking"],
 };
 
