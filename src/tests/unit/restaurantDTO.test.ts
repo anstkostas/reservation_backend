@@ -17,6 +17,8 @@ const baseRestaurant: Restaurant = {
   capacity: 10,
   logoUrl: "https://example.com/logo.png",
   coverImageUrl: "https://example.com/cover.png",
+  priceLevel: null,
+  website: null,
   ownerId: "owner-uuid-1",
 };
 
@@ -48,6 +50,53 @@ describe("restaurantOutputDTO", () => {
     const output = restaurantOutputDTO({ ...baseRestaurant });
 
     expect(output.description).toBe("English description");
+  });
+
+  it("maps joined tags to { key, category } only", () => {
+    const output = restaurantOutputDTO({
+      ...baseRestaurant,
+      tags: [
+        {
+          restaurantId: "rest-uuid-1",
+          tagId: "tag-uuid-1",
+          tag: { id: "tag-uuid-1", key: "greek", category: "cuisine" },
+        },
+        {
+          restaurantId: "rest-uuid-1",
+          tagId: "tag-uuid-2",
+          tag: { id: "tag-uuid-2", key: "parking", category: "feature" },
+        },
+      ],
+    });
+
+    expect(output.tags).toEqual([
+      { key: "greek", category: "cuisine" },
+      { key: "parking", category: "feature" },
+    ]);
+  });
+
+  it("returns tags: [] when tags were not joined", () => {
+    const output = restaurantOutputDTO({ ...baseRestaurant });
+
+    expect(output.tags).toEqual([]);
+  });
+
+  it("passes priceLevel and website through", () => {
+    const output = restaurantOutputDTO({
+      ...baseRestaurant,
+      priceLevel: 3,
+      website: "https://example.com/test-bistro",
+    });
+
+    expect(output.priceLevel).toBe(3);
+    expect(output.website).toBe("https://example.com/test-bistro");
+  });
+
+  it("passes null priceLevel and website through", () => {
+    const output = restaurantOutputDTO({ ...baseRestaurant });
+
+    expect(output.priceLevel).toBeNull();
+    expect(output.website).toBeNull();
   });
 });
 

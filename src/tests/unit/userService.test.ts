@@ -72,6 +72,8 @@ const mockRestaurant: Restaurant = {
   capacity: 8,
   logoUrl: "https://cdn.example.com/logo.png",
   coverImageUrl: "https://cdn.example.com/cover.png",
+  priceLevel: null,
+  website: null,
   ownerId: null,
 };
 
@@ -85,6 +87,9 @@ const expectedRestaurantOutput: RestaurantOutput = {
   logoUrl: mockRestaurant.logoUrl,
   coverImageUrl: mockRestaurant.coverImageUrl,
   ownerId: null,
+  priceLevel: null,
+  website: null,
+  tags: [],
 };
 
 describe("userService", () => {

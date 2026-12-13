@@ -109,6 +109,8 @@ const mockRestaurant: Restaurant = {
   capacity: 3,
   logoUrl: "logo.png",
   coverImageUrl: "cover.png",
+  priceLevel: null,
+  website: null,
   ownerId,
 };
 

@@ -1,4 +1,10 @@
-import type { Restaurant, RestaurantTranslation } from "../generated/prisma/index.js";
+import type {
+  Restaurant,
+  RestaurantTag,
+  RestaurantTranslation,
+  Tag,
+  TagCategory,
+} from "../generated/prisma/index.js";
 
 export interface RestaurantPrivateOutput {
   id: string;
@@ -39,6 +45,11 @@ export function restaurantPrivateOutputDTO(
   };
 }
 
+export interface RestaurantTagOutput {
+  key: string;
+  category: TagCategory;
+}
+
 export interface RestaurantOutput {
   id: string;
   name: string;
@@ -49,6 +60,9 @@ export interface RestaurantOutput {
   logoUrl: string;
   coverImageUrl: string;
   ownerId: string | null;
+  priceLevel: number | null;
+  website: string | null;
+  tags: RestaurantTagOutput[];
 }
 
 /**
@@ -60,11 +74,17 @@ export interface RestaurantOutput {
  * `description` column (English). Callers that don't join translations (e.g. the
  * unowned-restaurants list) always get the canonical value. `name` is always canonical.
  *
- * @param {Restaurant & { translations?: RestaurantTranslation[] }} restaurant - Restaurant, optionally joined with its locale translation
+ * `tags` carries keys only (clients own the labels), in the order the query returned them;
+ * it is empty when the caller did not join tags.
+ *
+ * @param {Restaurant & { translations?: RestaurantTranslation[]; tags?: (RestaurantTag & { tag: Tag })[] }} restaurant - Restaurant, optionally joined with its locale translation and tags
  * @returns {RestaurantOutput}
  */
 export function restaurantOutputDTO(
-  restaurant: Restaurant & { translations?: RestaurantTranslation[] }
+  restaurant: Restaurant & {
+    translations?: RestaurantTranslation[];
+    tags?: (RestaurantTag & { tag: Tag })[];
+  }
 ): RestaurantOutput {
   return {
     id: restaurant.id,
@@ -76,6 +96,9 @@ export function restaurantOutputDTO(
     logoUrl: restaurant.logoUrl,
     coverImageUrl: restaurant.coverImageUrl,
     ownerId: restaurant.ownerId,
+    priceLevel: restaurant.priceLevel,
+    website: restaurant.website,
+    tags: restaurant.tags?.map(({ tag }) => ({ key: tag.key, category: tag.category })) ?? [],
   };
 }
 

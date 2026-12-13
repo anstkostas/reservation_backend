@@ -34,6 +34,7 @@ const EXTRA_LOCALE = "de";
 
 const createdRestaurantIds: string[] = [];
 const createdUserIds: string[] = [];
+const createdTagIds: string[] = [];
 
 let emailStamp: number;
 let emailCounter = 0;
@@ -69,6 +70,26 @@ async function seedTranslation(
   await testPrisma.restaurantTranslation.create({ data: { restaurantId, locale, description } });
 }
 
+/**
+ * Links two tags to the restaurant, inserted and named against the expected order, so only
+ * "category first, then key" puts them right. Returns the keys in that expected order.
+ */
+async function seedTags(restaurantId: string): Promise<string[]> {
+  const seeded = [
+    { name: "aaa", category: "feature" },
+    { name: "zzz", category: "cuisine" },
+    { name: "yyy", category: "cuisine" },
+  ] as const;
+  const keys: string[] = [];
+  for (const tag of seeded) {
+    const created = await testSeeds.createTag(restaurantId, tag);
+    createdTagIds.push(created.id);
+    keys.push(created.key);
+  }
+  const [feature, secondCuisine, firstCuisine] = keys;
+  return [firstCuisine, secondCuisine, feature];
+}
+
 /** Creates a restaurant inside [tx] only — invisible to any other connection until commit. */
 async function createInsideTx(tx: Prisma.TransactionClient, ownerId?: string): Promise<Restaurant> {
   return testSeeds.createRestaurant(ownerId ? { owner: { connect: { id: ownerId } } } : {}, tx);
@@ -80,15 +101,17 @@ describe("restaurantRepository integration tests", () => {
   });
 
   // Reservations first (they don't cascade and reference both), then restaurants (translations
-  // cascade with them; ownerId references users), then users.
+  // cascade with them; ownerId references users), then users. Tags outlive their restaurant.
   afterEach(async () => {
     await testPrisma.reservation.deleteMany({
       where: { restaurantId: { in: createdRestaurantIds } },
     });
     await testPrisma.restaurant.deleteMany({ where: { id: { in: createdRestaurantIds } } });
     await testPrisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+    await testPrisma.tag.deleteMany({ where: { id: { in: createdTagIds } } });
     createdRestaurantIds.length = 0;
     createdUserIds.length = 0;
+    createdTagIds.length = 0;
   });
 
   describe("findById", () => {
@@ -230,6 +253,19 @@ describe("restaurantRepository integration tests", () => {
 
       expect(page.find((r) => r.id === translated.id)?.translations).toEqual([]);
     });
+
+    it("joins tags, cuisine first then by key", async () => {
+      const tagged = await seedNamed("A");
+      const expectedKeys = await seedTags(tagged.id);
+
+      const page = await restaurantRepository.findPageLocalized({
+        locale: DEFAULT_LOCALE,
+        take: 1,
+        after: beforeOurRows,
+      });
+
+      expect(page[0]?.tags.map((link) => link.tag.key)).toEqual(expectedKeys);
+    });
   });
 
   // Table-wide count — compare against a testPrisma baseline, never a hardcoded total.
@@ -265,6 +301,15 @@ describe("restaurantRepository integration tests", () => {
 
       expect(found).not.toBeNull();
       expect(found?.translations).toEqual([]);
+    });
+
+    it("joins tags, cuisine first then by key", async () => {
+      const restaurant = await seedRestaurant();
+      const expectedKeys = await seedTags(restaurant.id);
+
+      const found = await restaurantRepository.findByIdLocalized(restaurant.id, DEFAULT_LOCALE);
+
+      expect(found?.tags.map((link) => link.tag.key)).toEqual(expectedKeys);
     });
 
     it("returns null for an unknown id", async () => {

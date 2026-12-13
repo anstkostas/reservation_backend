@@ -16,13 +16,19 @@ enum ReservationStatus {
   active
   canceled
   completed
-  no_show @map("no-show")
+  no_show   @map("no-show")
 }
 
 // who closed an active reservation as completed / no-show
 enum ResolvedBy {
   owner
   system
+}
+
+// code branches on this: cuisine goes in the detail header, feature tags become chips
+enum TagCategory {
+  cuisine
+  feature
 }
 
 model User {
@@ -40,18 +46,22 @@ model User {
 }
 
 model Restaurant {
-  id            String        @id @default(uuid()) @db.Uuid
+  id            String                  @id @default(uuid()) @db.Uuid
   name          String
   description   String
   address       String
   phone         String
-  capacity      Int           @default(0)
+  capacity      Int                     @default(0)
   logoUrl       String
   coverImageUrl String
-  ownerId       String?       @unique @db.Uuid
-  owner         User?         @relation(fields: [ownerId], references: [id])
+  // 1–4, shown as €–€€€€
+  priceLevel    Int?
+  website       String?                 @db.VarChar(255)
+  ownerId       String?                 @unique @db.Uuid
+  owner         User?                   @relation(fields: [ownerId], references: [id])
   reservations  Reservation[]
   translations  RestaurantTranslation[]
+  tags          RestaurantTag[]
 
   @@map("Restaurants")
 }
@@ -72,12 +82,35 @@ model RestaurantTranslation {
   @@map("restaurant_translations")
 }
 
+model Tag {
+  id          String          @id @default(uuid()) @db.Uuid
+  // stable snake_case identifier; clients translate it into a label
+  key         String          @unique @db.VarChar(50)
+  category    TagCategory
+  restaurants RestaurantTag[]
+
+  @@map("tags")
+}
+
+model RestaurantTag {
+  restaurantId String     @db.Uuid
+  tagId        String     @db.Uuid
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  tag          Tag        @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  // one link per restaurant per tag
+  @@id([restaurantId, tagId])
+  // the primary key only covers lookups by restaurant; this covers lookups by tag
+  @@index([tagId])
+  @@map("restaurant_tags")
+}
+
 model Reservation {
-  id          String            @id @default(uuid()) @db.Uuid
+  id           String            @id @default(uuid()) @db.Uuid
   // full timestamp of the reservation — date and time combined into one column
-  scheduledAt DateTime
+  scheduledAt  DateTime
   // informational only — 1 reservation = 1 table slot regardless of party size
-  people      Int               @default(1)
+  people       Int               @default(1)
   status       ReservationStatus @default(active)
   restaurantId String            @db.Uuid
   customerId   String            @db.Uuid

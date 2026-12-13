@@ -69,12 +69,15 @@ const mockRestaurant: Restaurant = {
   capacity: 10,
   logoUrl: "https://example.com/logo.png",
   coverImageUrl: "https://example.com/cover.png",
+  priceLevel: null,
+  website: null,
   ownerId,
 };
 
 const mockRestaurantWithTranslations = {
   ...mockRestaurant,
   translations: [],
+  tags: [],
 };
 
 describe("restaurantService", () => {

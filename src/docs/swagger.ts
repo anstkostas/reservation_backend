@@ -155,6 +155,28 @@ const swaggerSpec = swaggerJSDoc({
               format: "uuid",
               nullable: true,
             },
+            priceLevel: {
+              type: "integer",
+              minimum: 1,
+              maximum: 4,
+              nullable: true,
+              description: "Price level, shown as €–€€€€.",
+            },
+            website: {
+              type: "string",
+              nullable: true,
+            },
+            tags: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  key: { type: "string" },
+                  category: { type: "string", enum: ["cuisine", "feature"] },
+                },
+              },
+              description: "Cuisine tags first, then feature tags, each sorted by key.",
+            },
           },
           description:
             "Public restaurant shape returned by GET /restaurants and GET /restaurants/:id. Includes address and phone as public business contact info.",

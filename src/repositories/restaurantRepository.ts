@@ -12,6 +12,20 @@ export type RestaurantWithTranslation = Prisma.RestaurantGetPayload<{
 }>;
 
 /**
+ * Tag links with their tag, in a stable order for clients: cuisine before feature (Postgres sorts
+ * an enum by declaration order), then by key.
+ */
+const ORDERED_TAGS = {
+  include: { tag: true },
+  orderBy: [{ tag: { category: "asc" } }, { tag: { key: "asc" } }],
+} satisfies Prisma.Restaurant$tagsArgs;
+
+/** The public read shape: locale translation rows plus the restaurant's tags. */
+export type RestaurantWithTranslationAndTags = Prisma.RestaurantGetPayload<{
+  include: { translations: true; tags: typeof ORDERED_TAGS };
+}>;
+
+/**
  * The restaurant columns an owner may edit. A whitelist (not Prisma's full update input) so
  * ownership can never change through `update` — the owner is permanent once assigned.
  */
@@ -50,26 +64,26 @@ export const restaurantRepository = {
 
   /**
    * Finds one keyset page of restaurants in (name, id) order, each joined with its
-   * translation for [locale] (if one exists).
+   * translation for [locale] (if one exists) and its tags.
    *
    * @param {object} options
    * @param {SupportedLocale} options.locale - Locale whose translation rows to include
    * @param {number} options.take - Max rows to return (callers pass page size + 1 to detect a next page)
    * @param {RestaurantKeyset} [options.after] - Position of the last row already seen; omit for the first page
-   * @returns {Promise<RestaurantWithTranslation[]>} Restaurants, each with 0 or 1 matching translation
+   * @returns {Promise<RestaurantWithTranslationAndTags[]>} Restaurants, each with 0 or 1 matching translation
    */
   async findPageLocalized(options: {
     locale: SupportedLocale;
     take: number;
     after?: RestaurantKeyset;
-  }): Promise<RestaurantWithTranslation[]> {
+  }): Promise<RestaurantWithTranslationAndTags[]> {
     const { locale, take, after } = options;
     return prisma.restaurant.findMany({
       // "after" = strictly later in (name, id) order; id breaks ties between equal names
       where: after
         ? { OR: [{ name: { gt: after.name } }, { name: after.name, id: { gt: after.id } }] }
         : undefined,
-      include: { translations: { where: { locale } } },
+      include: { translations: { where: { locale } }, tags: ORDERED_TAGS },
       orderBy: [{ name: "asc" }, { id: "asc" }],
       take,
     });
@@ -85,19 +99,20 @@ export const restaurantRepository = {
   },
 
   /**
-   * Finds a single restaurant by primary key, joined with its translation for [locale] (if one exists).
+   * Finds a single restaurant by primary key, joined with its translation for [locale] (if one
+   * exists) and its tags.
    *
    * @param {string} id - Restaurant UUID
    * @param {SupportedLocale} locale - Locale whose translation row to include
-   * @returns {Promise<RestaurantWithTranslation | null>} The restaurant (with 0 or 1 translation), or null
+   * @returns {Promise<RestaurantWithTranslationAndTags | null>} The restaurant (with 0 or 1 translation), or null
    */
   async findByIdLocalized(
     id: string,
     locale: SupportedLocale
-  ): Promise<RestaurantWithTranslation | null> {
+  ): Promise<RestaurantWithTranslationAndTags | null> {
     return prisma.restaurant.findUnique({
       where: { id },
-      include: { translations: { where: { locale } } },
+      include: { translations: { where: { locale } }, tags: ORDERED_TAGS },
     });
   },
 
