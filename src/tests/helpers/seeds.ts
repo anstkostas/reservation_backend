@@ -1,9 +1,37 @@
+import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
-import type { Prisma, User, Restaurant, Reservation } from "../../generated/prisma/index.js";
+import type {
+  Prisma,
+  User,
+  Restaurant,
+  Reservation,
+  Tag,
+  TagCategory,
+} from "../../generated/prisma/index.js";
 import { testPrisma } from "./testPrismaClient.js";
 import { SALT_ROUNDS } from "../../constants/index.js";
 
 export const testSeeds = {
+  /**
+   * Creates a tag and links it to a restaurant. The key is `<name>_<random>`, so a row left behind
+   * by a crashed run cannot collide with tags.key later. Deleting the restaurant removes only the
+   * link — callers must delete the returned tag themselves.
+   */
+  async createTag(
+    restaurantId: string,
+    tag: { name: string; category: TagCategory },
+    tx?: Prisma.TransactionClient
+  ): Promise<Tag> {
+    const client = tx ?? testPrisma;
+    return client.tag.create({
+      data: {
+        key: `${tag.name}_${randomUUID().slice(0, 8)}`,
+        category: tag.category,
+        restaurants: { create: { restaurant: { connect: { id: restaurantId } } } },
+      },
+    });
+  },
+
   async createUser(
     overrides: Partial<Prisma.UserCreateInput> = {},
     tx?: Prisma.TransactionClient

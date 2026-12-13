@@ -77,6 +77,7 @@ const mockRestaurant: Restaurant = {
 const mockRestaurantWithTranslations = {
   ...mockRestaurant,
   translations: [],
+  tags: [],
 };
 
 describe("restaurantService", () => {

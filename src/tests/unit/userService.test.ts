@@ -87,6 +87,9 @@ const expectedRestaurantOutput: RestaurantOutput = {
   logoUrl: mockRestaurant.logoUrl,
   coverImageUrl: mockRestaurant.coverImageUrl,
   ownerId: null,
+  priceLevel: null,
+  website: null,
+  tags: [],
 };
 
 describe("userService", () => {

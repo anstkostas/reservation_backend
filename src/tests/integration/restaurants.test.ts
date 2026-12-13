@@ -304,3 +304,51 @@ describe("GET /api/restaurants — cursor pagination", () => {
     expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(["limit"]);
   });
 });
+
+// Oracle: design doc "1a — Categorisation" — the public restaurant shape gains priceLevel, website
+// and tags: { key, category }[] on list and detail; cuisine sorts before feature, then by key.
+describe("GET /api/restaurants — price level, website and tags", () => {
+  const website = "https://example.com/tagged";
+  let taggedId: string;
+  let expectedTags: { key: string; category: string }[];
+  const tagIds: string[] = [];
+
+  beforeAll(async () => {
+    // digits sort before letters, so this row is always on the first page
+    const restaurant = await testSeeds.createRestaurant({
+      name: `000TAGS${Date.now()}`,
+      priceLevel: 2,
+      website,
+    });
+    taggedId = restaurant.id;
+    const feature = await testSeeds.createTag(taggedId, { name: "aaa", category: "feature" });
+    const cuisine = await testSeeds.createTag(taggedId, { name: "zzz", category: "cuisine" });
+    tagIds.push(feature.id, cuisine.id);
+    expectedTags = [
+      { key: cuisine.key, category: "cuisine" },
+      { key: feature.key, category: "feature" },
+    ];
+  });
+
+  afterAll(async () => {
+    await testPrisma.restaurant.deleteMany({ where: { id: taggedId } });
+    await testPrisma.tag.deleteMany({ where: { id: { in: tagIds } } });
+  });
+
+  it("detail includes priceLevel, website and ordered tags", async () => {
+    const res = await request(app).get(`/api/restaurants/${taggedId}`);
+
+    expect(res.status).toBe(HTTP_STATUS.OK);
+    expect(res.body.data).toMatchObject({ priceLevel: 2, website });
+    expect(res.body.data.tags).toEqual(expectedTags);
+  });
+
+  it("list includes priceLevel, website and ordered tags", async () => {
+    const res = await request(app).get("/api/restaurants").query({ limit: 100 });
+
+    expect(res.status).toBe(HTTP_STATUS.OK);
+    const row = (res.body.data as { id: string; tags: unknown }[]).find((r) => r.id === taggedId);
+    expect(row).toMatchObject({ priceLevel: 2, website });
+    expect(row?.tags).toEqual(expectedTags);
+  });
+});
